@@ -48,6 +48,7 @@ export const Lesson = z.object({
   xp: z.number(),
   kind: z.enum(["ci", "agent"]).default("ci"),
   skills: z.array(z.string()),
+  notebook: z.string().optional(),
   links: z.array(z.object({ title: z.string(), url: z.url() })).default([]),
   steps: z.array(Step).length(5),
 });

@@ -21,3 +21,10 @@ export async function listLessons(): Promise<Lesson[]> {
   const all = await Promise.all(files.map((f) => getLesson(f.replace(/\.yaml$/, ""))));
   return all.filter((l): l is Lesson => l !== null);
 }
+
+export type LessonInfo = Pick<Lesson, "id" | "title" | "summary" | "minutes" | "xp" | "track" | "skills">;
+
+export async function getCatalog(): Promise<Record<string, LessonInfo>> {
+  const all = await listLessons();
+  return Object.fromEntries(all.map(({ id, title, summary, minutes, xp, track, skills }) => [id, { id, title, summary, minutes, xp, track, skills }]));
+}

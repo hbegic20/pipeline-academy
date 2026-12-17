@@ -16,6 +16,15 @@
   --color-bad: #ff8a73;
   --color-ok-tint: #13302a;
   --color-bad-tint: #33201c;
+  --color-stage-glow: #1d3242;
+  --color-scene-floor: #1a2a38;
+  --color-scene-grid: #2f4659;
+  --color-scene-plinth: #24384a;
+  --color-scene-pipe: #4a6378;
+  --color-scene-metal: #3a5064;
+  --color-scene-dark: #1b1f24;
+  --shadow-bubble: 0 6px 20px rgba(0, 0, 0, 0.5);
+  --shadow-now: 0 0 0 3px rgba(255, 90, 60, 0.2);
   --font-display: "Space Grotesk", Inter, system-ui, sans-serif;
   --font-sans: Inter, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;

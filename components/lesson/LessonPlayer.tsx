@@ -2,9 +2,10 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Lesson, RunEvent, Step } from "@/lib/types";
 import { SIMS, type Simulator } from "@/lib/simulators";
+import { useProgress, type QuizResult } from "@/lib/progress";
 import Timeline from "./Timeline";
 
 const loading = () => <div className="grid h-full place-items-center text-sm text-mute">Loading 3D…</div>;
@@ -17,7 +18,9 @@ type SceneCfg = { gates: string[]; target: "preview" | "prod"; bypassGates: bool
 const btn = "flex min-h-[50px] w-full items-center justify-center rounded-2xl bg-accent font-bold text-accent-ink disabled:opacity-40";
 const ghost = "flex min-h-[50px] w-full items-center justify-center rounded-2xl border border-line font-bold";
 
-export default function LessonPlayer({ lesson }: { lesson: Lesson }) {
+type NextLesson = { id: string; title: string } | null;
+
+export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; nextLesson: NextLesson }) {
   const sim = SIMS[lesson.kind];
   const Scene = SCENES[lesson.kind];
   const FULL_GATES = useMemo(() => sim.all.map((s) => sim.steps[s].name), [sim]);
@@ -28,6 +31,13 @@ export default function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const [running, setRunning] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [xp, setXp] = useState(0);
+  const firstPicks = useRef<Record<number, number>>({});
+  const setCurrent = useProgress((s) => s.setCurrent);
+
+  useEffect(() => {
+    const { current, completed } = useProgress.getState();
+    if (current?.lessonId === lesson.id && !completed[lesson.id] && current.step > 0) setStepIdx(current.step);
+  }, [lesson.id]);
 
   const play = useCallback((events: RunEvent[], cfg: Partial<SceneCfg> = {}) => {
     setScene((s) => ({ gates: cfg.gates ?? s.gates, target: cfg.target ?? "preview", bypassGates: cfg.bypassGates ?? false }));
@@ -42,13 +52,19 @@ export default function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const onDone = useCallback(() => { setRunning(false); setShown((n) => { setSelected(n - 1); return n; }); }, []);
 
   const step = lesson.steps[stepIdx];
-  const next = () => { setStepIdx((i) => i + 1); reset({ gates: FULL_GATES }); };
-  const ctx = { sim, fullGates: FULL_GATES, play, reset, run, shown, running, selected, setSelected, next, addXp: (n: number) => setXp((x) => x + n) };
+  const next = () => {
+    const to = stepIdx + 1;
+    setStepIdx(to);
+    if (to < lesson.steps.length - 1) setCurrent(lesson.id, to);
+    reset({ gates: FULL_GATES });
+  };
+  const recordPick = (stars: number) => { if (!(stepIdx in firstPicks.current)) firstPicks.current[stepIdx] = stars; };
+  const ctx = { sim, fullGates: FULL_GATES, play, reset, run, shown, running, selected, setSelected, next, recordPick, addXp: (n: number) => setXp((x) => x + n) };
 
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
       <header className="flex items-center gap-4 border-b border-line px-4 py-3 lg:px-6">
-        <Link href="/" aria-label="Back to skill tree" className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-surface text-xl">×</Link>
+        <Link href={`/tracks/${lesson.track}`} aria-label="Back to skill tree" className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-surface text-xl">×</Link>
         <div className="min-w-0">
           <div className="text-[13px] font-semibold text-accent">{label(step, stepIdx)}</div>
           <div className="truncate font-display text-lg font-bold">{lesson.title}</div>
@@ -67,7 +83,7 @@ export default function LessonPlayer({ lesson }: { lesson: Lesson }) {
           {step.type === "concept" && <ConceptStep key={stepIdx} step={step} {...ctx} />}
           {step.type === "build" && <BuildStep key={stepIdx} step={step} {...ctx} />}
           {step.type === "choice" && <ChoiceStep key={stepIdx} step={step} {...ctx} />}
-          {step.type === "quiz" && <QuizStep key={stepIdx} step={step} lesson={lesson} {...ctx} />}
+          {step.type === "quiz" && <QuizStep key={stepIdx} step={step} lesson={lesson} nextLesson={nextLesson} firstPicks={firstPicks.current} {...ctx} />}
         </aside>
       </div>
     </div>
@@ -80,7 +96,7 @@ function label(step: Step, i: number) {
 }
 
 type Ctx = {
-  sim: Simulator; fullGates: string[];
+  sim: Simulator; fullGates: string[]; recordPick: (stars: number) => void;
   play: (e: RunEvent[], cfg?: Partial<SceneCfg>) => void; reset: (cfg?: Partial<SceneCfg>) => void;
   run: { key: number; events: RunEvent[] } | null; shown: number; running: boolean;
   selected: number | null; setSelected: (i: number) => void; next: () => void; addXp: (n: number) => void;
@@ -164,7 +180,7 @@ function BuildStep({ step, sim, play, reset, run, shown, running, selected, setS
   );
 }
 
-function ChoiceStep({ step, fullGates, play, reset, running, run, shown, selected, setSelected, next, addXp }: Ctx & { step: Extract<Step, { type: "choice" }> }) {
+function ChoiceStep({ step, fullGates, recordPick, play, reset, running, run, shown, selected, setSelected, next, addXp }: Ctx & { step: Extract<Step, { type: "choice" }> }) {
   const [pick, setPick] = useState<number | null>(null);
   const [ran, setRan] = useState(false);
   useEffect(() => { reset({ gates: fullGates, target: step.choices[0].run.target }); }, [step, reset, fullGates]);
@@ -179,7 +195,7 @@ function ChoiceStep({ step, fullGates, play, reset, running, run, shown, selecte
       {step.error && <pre className="mb-3 overflow-x-auto rounded-xl border border-line bg-deep p-3 font-mono text-[13px] text-bad">{step.error}</pre>}
       {step.choices.map((x, i) => {
         const state = ran ? (x.stars === 3 ? "border-ok bg-ok-tint" : i === pick ? "border-bad bg-bad-tint" : "border-line bg-surface") : i === pick ? "border-sky bg-surface" : "border-line bg-surface";
-        return <button key={i} disabled={pick !== null} onClick={() => setPick(i)} className={`mb-2 block min-h-[52px] w-full rounded-2xl border-2 px-3.5 py-3 text-left ${state}`}>{x.text}</button>;
+        return <button key={i} disabled={pick !== null} onClick={() => { setPick(i); recordPick(x.stars); }} className={`mb-2 block min-h-[52px] w-full rounded-2xl border-2 px-3.5 py-3 text-left ${state}`}>{x.text}</button>;
       })}
       {c && !ran && <button className={btn} disabled={running} onClick={() => play(c.run.events, { gates: fullGates, target: c.run.target, bypassGates: c.run.bypassGates })}>{running ? "Running…" : "Run it"}</button>}
       {c && ran && (
@@ -198,38 +214,63 @@ function ChoiceStep({ step, fullGates, play, reset, running, run, shown, selecte
   );
 }
 
-function QuizStep({ step, lesson, addXp }: Ctx & { step: Extract<Step, { type: "quiz" }>; lesson: Lesson }) {
+function QuizStep({ step, lesson, nextLesson, firstPicks, addXp }: Ctx & { step: Extract<Step, { type: "quiz" }>; lesson: Lesson; nextLesson: NextLesson; firstPicks: Record<number, number> }) {
+  const completeLesson = useProgress((s) => s.completeLesson);
   const [qi, setQi] = useState(0);
   const [answer, setAnswer] = useState<number | null>(null);
-  const [score, setScore] = useState(0);
-  if (qi >= step.questions.length) {
+  const [results, setResults] = useState<QuizResult[]>([]);
+  const [gained, setGained] = useState<number | null>(null);
+  const finished = qi >= step.questions.length;
+  const stars = Math.min(3, 1 + Object.values(firstPicks).filter((x) => x === 3).length);
+
+  useEffect(() => {
+    if (!finished || gained !== null) return;
+    setGained(completeLesson({ lessonId: lesson.id, title: lesson.title, xp: lesson.xp, stars, note: lesson.notebook ?? lesson.skills.join(" · "), quiz: results }));
+  }, [finished, gained, completeLesson, lesson, stars, results]);
+
+  if (finished) {
+    const score = results.filter((r) => r.right).length;
     return (
       <div className="text-center">
         <div className="text-[13px] font-semibold text-accent">Lesson complete</div>
-        <div className="font-display text-5xl font-bold text-gold">+{lesson.xp} XP</div>
-        <p className="mt-1 text-sm text-mute">Quiz: {score} of {step.questions.length} correct. These questions come back in 3 days.</p>
+        <div className="font-display text-[56px] font-bold leading-none text-gold">+{gained ?? lesson.xp} XP</div>
+        <div className="mt-2 text-2xl text-gold" aria-label={`${stars} of 3 stars`}>{"★".repeat(stars)}<span className="text-line">{"★".repeat(3 - stars)}</span></div>
+        <p className="mt-1 text-sm text-mute">Quiz: {score} of {step.questions.length} correct.</p>
         <section className="mt-4 rounded-2xl border border-line bg-surface p-4 text-left">
           <h2 className="mb-2 font-display text-lg font-bold">What you can do now</h2>
           <ul className="space-y-1.5 text-sm text-soft">{lesson.skills.map((s) => <li key={s}><span className="text-ok">✓</span> {s}</li>)}</ul>
         </section>
+        {lesson.notebook && (
+          <section className="mt-3 rounded-2xl border border-line bg-surface p-4 text-left">
+            <div className="mb-1 flex items-baseline justify-between"><h2 className="font-semibold">Saved to your notebook</h2><Link href="/notebook" className="text-sm text-sky">Open</Link></div>
+            <p className="font-mono text-[13px] leading-relaxed text-soft">{lesson.notebook}</p>
+          </section>
+        )}
+        <p className="mt-3 text-[13px] text-mute">{step.questions.length} review questions come back in 3 days, just before you’d forget them. Missed ones come back tomorrow.</p>
         {lesson.links.length > 0 && (
           <section className="mt-3 rounded-2xl border border-line bg-surface p-4 text-left">
             <h2 className="mb-2 font-display text-lg font-bold">Go deeper</h2>
             <ul className="space-y-1.5 text-sm">{lesson.links.map((l) => <li key={l.url}><a href={l.url} target="_blank" rel="noreferrer" className="text-sky underline underline-offset-2">{l.title} ↗</a></li>)}</ul>
           </section>
         )}
-        <Link href="/" className={`${btn} mt-4`}>Back to skill tree</Link>
+        <div className="mt-4 flex gap-2">
+          <Link href={`/tracks/${lesson.track}`} className={ghost}>Skill tree</Link>
+          {nextLesson ? <Link href={`/learn/${nextLesson.id}`} className={btn}>Next: {nextLesson.title}</Link> : <Link href="/" className={btn}>Back home</Link>}
+        </div>
       </div>
     );
   }
+
   const q = step.questions[qi];
   return (
     <>
       <h1 className="mb-2 font-display text-2xl font-bold">{step.title} {qi + 1} of {step.questions.length}</h1>
       <p className="mb-3 text-soft">{q.q}</p>
       {q.answers.map((a, i) => (
-        <button key={i} disabled={answer !== null} onClick={() => { setAnswer(i); if (i === q.correct) { setScore((s) => s + 1); addXp(10); } }}
-          className={`mb-2 block min-h-[52px] w-full rounded-2xl border-2 px-3.5 py-3 text-left ${answer === null ? "border-line bg-surface" : i === q.correct ? "border-ok bg-ok-tint" : i === answer ? "border-bad bg-bad-tint" : "border-line bg-surface"}`}>{a}</button>
+        <button key={i} disabled={answer !== null} onClick={() => { setAnswer(i); setResults((r) => [...r, { q: q.q, answers: q.answers, correct: q.correct, why: q.why, right: i === q.correct }]); if (i === q.correct) addXp(10); }}
+          className={`mb-2 block min-h-[52px] w-full rounded-2xl border-2 px-3.5 py-3 text-left ${answer === null ? "border-line bg-surface" : i === q.correct ? "border-ok bg-ok-tint" : i === answer ? "border-bad bg-bad-tint" : "border-line bg-surface"}`}>
+          {answer !== null && i === q.correct ? "✓ " : answer === i ? "✗ " : ""}{a}
+        </button>
       ))}
       {answer !== null && (
         <section className="mt-2 rounded-2xl border border-line bg-surface p-4">
@@ -238,6 +279,7 @@ function QuizStep({ step, lesson, addXp }: Ctx & { step: Extract<Step, { type: "
           <button className={btn} onClick={() => { setQi((x) => x + 1); setAnswer(null); }}>{qi + 1 < step.questions.length ? "Next question" : "Finish lesson"}</button>
         </section>
       )}
+      <p className="mt-3 text-[13px] text-mute">These come back in your reviews, mixed with questions from other lessons.</p>
     </>
   );
 }
