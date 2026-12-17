@@ -1,0 +1,261 @@
+id: evals
+track: ai
+kind: cache
+title: Evals
+summary: Measure whether a change helped.
+minutes: 8
+xp: 150
+notebook: An eval = real inputs + what good looks like + a grader (code checks first, model-graded rubric where needed). Run the old and new prompt, compare scores and look at what got worse. Every production bug becomes a new eval case.
+explain:
+  question: Why run an eval before shipping a prompt change that “feels better”?
+  ideas:
+    - A few hand-tried examples don’t show how the change behaves across many real cases
+    - An eval scores old and new versions on the same set, so you can compare them
+    - It catches regressions, where the change fixes some cases but breaks others
+skills:
+  - Build an eval set from real inputs
+  - Grade with code checks and rubrics
+  - Compare a change against the current version
+  - Turn production failures into new test cases
+links:
+  - title: "Claude docs: Define success and build evaluations"
+    url: https://platform.claude.com/docs/en/test-and-evaluate/develop-tests
+steps:
+  - type: concept
+    title: Tests for things that aren’t exact
+    body: "LLM output varies, so you can’t check it with a single assert. An eval runs a set of real inputs through your prompt and grades the results: exact checks where possible (valid JSON, right category), and a rubric graded by a model for things like tone or completeness. Run old and new versions on the same set and compare."
+    terms:
+      - term: Eval set
+        meaning: Real inputs, each with what a good answer looks like.
+      - term: Grader
+        meaning: Code or a model that scores each output.
+      - term: Regression
+        meaning: Something that worked before and broke after a change.
+      - term: Baseline
+        meaning: The current version’s score, to compare changes against.
+  - type: build
+    title: Evaluate a prompt change
+    body: You rewrote the support bot’s prompt. Order the steps to find out whether it’s really better.
+    start:
+      - change
+      - ship
+    goal: The new prompt is compared with the old one on the same real cases before shipping.
+    setup: &a1
+      nodes:
+        - user
+        - server
+        - llm
+    predict: "Before you run it: will you know whether the new prompt is better?"
+    intro:
+      - node: user
+        title: New prompt
+        ok: 1
+        t: 0/0
+        log: '"I think the new prompt sounds friendlier"'
+        why: A feeling, not a measurement.
+    done:
+      node: server
+      title: Shipped with evidence
+      log: ✓ new 91% vs old 84% · 0 regressions in refunds
+      why: Measured on the same cases, and the weak spots were checked.
+    blocks:
+      - id: collect
+        name: Collect 100 real questions
+        node: server
+        log: ✓ 100 questions from last month’s logs, redacted
+        why: Real traffic includes the weird cases you’d never invent.
+      - id: rubric
+        name: Write what a good answer must do
+        node: server
+        log: ✓ correct facts · cites policy · under 80 words · friendly
+        why: Clear criteria make grading consistent.
+        needs:
+          - id: collect
+            log: "Error: rubric for which questions?"
+            why: Look at real questions first.
+      - id: baseline
+        name: Run and grade the current prompt
+        node: llm
+        log: ✓ baseline 84%
+        why: You need a number to beat.
+        needs:
+          - id: rubric
+            log: "Error: no way to grade the answers"
+            why: Define what good looks like first.
+        missing: You can’t tell whether the new prompt is better, only that it’s different.
+      - id: change
+        name: Run and grade the new prompt
+        node: llm
+        log: ✓ new prompt 91%
+        why: Same questions, same grader.
+        needs:
+          - id: rubric
+            log: |-
+              ⚠ tried 3 questions by hand
+              Error: no score, just “seems better”
+            why: Grade against the rubric on the whole set.
+      - id: diff
+        name: Read the cases that got worse
+        node: server
+        log: ✓ 2 cases worse · both fixed with one more example
+        why: Averages hide regressions in important areas.
+        needs:
+          - id: baseline
+            log: "Error: nothing to compare with"
+            why: Run the baseline first.
+          - id: change
+            log: "Error: no new results"
+            why: Run the new prompt first.
+        missing: A drop in refund answers could hide behind a better average.
+      - id: ship
+        name: Ship the new prompt
+        node: user
+        log: ✓ deployed
+        why: Now with evidence.
+        needs:
+          - id: change
+            log: |-
+              ⚠ shipped untested
+              Error: refund answers 20% worse in production
+            why: Measure before you ship.
+  - type: choice
+    label: Ticket
+    title: “The new prompt feels better”
+    body: "Ana: “I tried the new prompt on five questions and it’s clearly better. Can we ship it today?”"
+    setup: *a1
+    choices:
+      - text: Ship it; five good examples is enough
+        stars: 1
+        feedback: Five hand-picked questions can’t show how it handles the hundreds of other cases.
+        say: Better on 5, worse on refunds.
+        stats:
+          - label: Confidence
+            value: a hunch
+            score: 15
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Production
+              ok: 0
+              t: 2d
+              log: "Error: refund questions now answered wrong 1 in 5"
+              why: Not in the five examples.
+      - text: Run both prompts on the eval set, compare scores, and look at what got worse
+        stars: 3
+        feedback: Ten minutes of measurement tells you whether it’s really better and where it isn’t.
+        say: 91% vs 84%, refunds checked.
+        stats:
+          - label: Confidence
+            value: measured
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Eval
+              ok: 1
+              t: 8:00
+              log: ✓ new 91% · old 84%
+              why: Clearly better.
+            - node: server
+              title: Worse cases
+              ok: 1
+              t: 9:00
+              log: ✓ 2 regressions found and fixed
+              why: Shipped safely.
+      - text: Ask two colleagues which version they prefer
+        stars: 2
+        feedback: Opinions are useful for tone, but they don’t catch factual regressions across many cases.
+        say: Colleagues like it. Refunds broke.
+        stats:
+          - label: Confidence
+            value: opinions
+            score: 40
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Production
+              ok: 2
+              t: 2d
+              log: ⚠ friendlier, but refund answers worse
+              why: Preferences missed it.
+  - type: choice
+    label: Incident
+    title: A wrong answer in production
+    body: A customer was told returns are free for 60 days. The policy says 30. Support found it in the logs.
+    error: |-
+      Q: "Can I still return shoes I bought 6 weeks ago?"
+      A: "Yes, returns are free within 60 days."  (policy: 30 days)
+    setup: *a1
+    choices:
+      - text: Add this question and similar ones to the eval set, fix the prompt or retrieval, and check the score before deploying
+        stars: 3
+        feedback: Every production failure becomes a test, so it can never quietly come back.
+        say: Fixed, and it stays fixed.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: New eval cases
+              ok: 1
+              t: 0:00
+              log: ✓ 6 return-policy questions added
+              why: Now covered.
+            - node: llm
+              title: Eval
+              ok: 1
+              t: 8:00
+              log: ✓ return questions 6/6 · overall 92%
+              why: Fixed without breaking others.
+      - text: Patch the prompt with “returns are 30 days” and redeploy
+        stars: 2
+        feedback: It fixes this case, but nothing stops a similar mistake from coming back after the next change.
+        say: Fixed for now.
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Next month
+              ok: 2
+              t: 30d
+              log: ⚠ another prompt change reintroduces “60 days”
+              why: No test guarded it.
+      - text: Reply to the customer and move on
+        stars: 1
+        feedback: The bot will tell the next customer the same wrong thing.
+        say: Same mistake tomorrow.
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Next day
+              ok: 0
+              t: 1d
+              log: "Error: 14 more customers told “60 days”"
+              why: Nothing changed.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What does an eval set contain?
+        answers:
+          - Only perfect answers
+          - Real inputs plus what a good answer looks like
+          - Random text
+        correct: 1
+        why: Real inputs and clear criteria.
+      - q: Why look at individual cases that got worse?
+        answers:
+          - Averages can hide regressions in important areas
+          - It’s faster
+          - Graders are always wrong
+        correct: 0
+        why: A better average can still break something that matters.
+      - q: A wrong answer showed up in production. What should become of it?
+        answers:
+          - Nothing
+          - A new eval case
+          - A screenshot in chat
+        correct: 1
+        why: Failures become tests so they don’t come back.

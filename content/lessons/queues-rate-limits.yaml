@@ -1,0 +1,274 @@
+id: queues-rate-limits
+track: ai
+kind: cache
+title: Queues and rate limits
+summary: Survive traffic spikes.
+minutes: 8
+xp: 150
+notebook: Accept work fast, put slow LLM jobs on a queue, let workers process at the rate your limits allow, retry with backoff, and notify when done. Limit each user so one person can’t use everyone’s capacity.
+explain:
+  question: Why put slow LLM jobs on a queue instead of calling the model inside every web request?
+  ideas:
+    - Web requests can return immediately while the slow work happens in the background
+    - Workers process jobs at a steady rate that stays within the provider’s rate limits
+    - Spikes wait in the queue instead of failing, and users are notified when their result is ready
+skills:
+  - Move slow LLM work onto a queue
+  - Process jobs within provider rate limits
+  - Limit usage per user fairly
+  - Handle a traffic spike without errors
+links:
+  - title: "Claude docs: Rate limits"
+    url: https://platform.claude.com/docs/en/api/rate-limits
+steps:
+  - type: concept
+    title: Accept fast, work at your own pace
+    body: LLM calls are slow and your provider limits how many you can make per minute. If 5,000 users press a button at once, calling the model inside each request means timeouts and 429 errors. A queue accepts the work instantly, workers process it at a steady rate, and users are notified when it’s done.
+    terms:
+      - term: Rate limit
+        meaning: The maximum requests or tokens per minute you’re allowed.
+      - term: Queue
+        meaning: A list of jobs waiting to be processed in order.
+      - term: Worker
+        meaning: A process that takes jobs from the queue and runs them.
+      - term: Per-user limit
+        meaning: A cap so one user can’t use everyone’s capacity.
+  - type: build
+    title: Handle the report generator
+    body: Users can generate an AI summary of their monthly sales, which takes 20–40 seconds. Order the flow.
+    start:
+      - llm
+      - notify
+    goal: Requests return immediately, work is queued and processed within limits, and users are notified.
+    setup: &a1
+      nodes:
+        - user
+        - server
+        - llm
+    predict: "Before you run it: will this survive 5,000 users clicking at once?"
+    intro:
+      - node: user
+        title: Click Generate
+        ok: 1
+        t: 0/0
+        log: POST /reports · 5,000 users in 2 minutes
+        why: Monday morning spike.
+    done:
+      node: user
+      title: All reports delivered
+      log: ✓ 5,000 reports in 14 min · 0 errors
+      why: Nothing waited on a web request, and the provider limit was never exceeded.
+    blocks:
+      - id: limit
+        name: Check the user’s own quota
+        node: server
+        code: if (await quota.used(user) >= 10) return 429
+        log: ✓ 3 of 10 reports today
+        why: One user can’t use the whole team’s capacity.
+        missing: One script can fire thousands of jobs and crowd out everyone else.
+      - id: enqueue
+        name: Put the job on a queue and return 202
+        node: server
+        code: |-
+          await queue.add("report", { userId, month })
+          return Response.json({ status: "queued" }, { status: 202 })
+        log: ✓ queued · response in 40 ms
+        why: The user gets an answer instantly; the work happens in the background.
+      - id: worker
+        name: Workers take jobs at the allowed rate
+        node: server
+        code: 'new Worker("report", run, { limiter: { max: 50, duration: 60_000 } })'
+        log: ✓ 50 jobs/min, under the provider’s limit
+        why: A steady rate means no 429s, however big the spike.
+        needs:
+          - id: enqueue
+            log: "Error: queue is empty"
+            why: Jobs need to be queued first.
+      - id: llm
+        name: Generate the summary
+        node: llm
+        log: ✓ summary written in 28 s
+        why: The slow part, now off the request path.
+        needs:
+          - id: enqueue
+            log: |-
+              ⚠ called the model inside the request
+              Error: 504 Gateway Timeout · 429 rate_limit_error ×3,100
+            why: Queue the work instead of doing it while the user waits.
+          - id: worker
+            log: "Error: no worker running the job"
+            why: A worker must pick it up.
+      - id: retry
+        name: Retry failed jobs with backoff
+        node: server
+        code: 'attempts: 3, backoff: { type: "exponential", delay: 5000 }'
+        log: ✓ 12 jobs retried · all succeeded
+        why: Temporary failures don’t lose anyone’s report.
+        needs:
+          - id: worker
+            log: "Error: no worker to retry"
+            why: Retries happen in the worker.
+        missing: A brief error loses the report for good.
+      - id: notify
+        name: Notify the user when it’s ready
+        node: user
+        code: await notify(userId, "Your sales summary is ready")
+        log: ✓ email + in-app notification
+        why: Users don’t have to keep refreshing.
+        needs:
+          - id: llm
+            log: "Error: nothing finished to notify about"
+            why: Notify after the job is done.
+  - type: choice
+    label: Ticket
+    title: Monday morning spike
+    body: "Leo: “Every Monday at 9:00, 5,000 users generate reports and half of them get errors.” The app calls the model directly in the request."
+    setup: *a1
+    choices:
+      - text: Queue the jobs, process them at a steady rate under the provider limit, and notify users when done
+        stars: 3
+        feedback: The spike becomes a short wait instead of thousands of errors.
+        say: Report ready in 6 minutes, no error.
+        stats:
+          - label: Errors
+            value: "0"
+            score: 95
+          - label: Wait
+            value: minutes
+            score: 65
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Queued
+              ok: 1
+              t: 0:00
+              log: ✓ 5,000 jobs queued in 2 min
+              why: Accepted instantly.
+            - node: llm
+              title: Workers
+              ok: 1
+              t: 14:00
+              log: ✓ 50/min · 0 rate-limit errors
+              why: Steady and safe.
+      - text: Ask the provider for a 10× higher rate limit
+        stars: 2
+        feedback: It helps if granted, but you still hold web requests open for 30 seconds and the next bigger spike hits the new limit.
+        say: Fewer errors, still fragile.
+        stats:
+          - label: Errors
+            value: fewer
+            score: 60
+          - label: Wait
+            value: 30 s per request
+            score: 40
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Spike
+              ok: 2
+              t: 0:00
+              log: ⚠ fewer 429s · 504 timeouts on slow reports
+              why: Long requests still time out.
+      - text: Show “Try again later” when the API returns 429
+        stars: 1
+        feedback: Half your users still don’t get their report, and they all retry at once.
+        say: Try again later.
+        stats:
+          - label: Errors
+            value: half
+            score: 10
+          - label: Wait
+            value: retry manually
+            score: 20
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Retry wave
+              ok: 0
+              t: 0:05
+              log: "Error: 2,500 users click again at 9:05"
+              why: A second spike.
+  - type: choice
+    label: Incident
+    title: One customer uses all the capacity
+    body: At 14:00 every user’s jobs started waiting over an hour. One customer’s script had queued 40,000 reports.
+    error: |-
+      queue report: 41,212 waiting · 40,006 from account 77
+      oldest job waiting: 68 minutes
+    setup: *a1
+    choices:
+      - text: Add per-user quotas and fair scheduling so one account can’t starve the others
+        stars: 3
+        feedback: Every user gets a fair share; heavy users wait for their own jobs, not everyone else.
+        say: Others served in minutes again.
+        code: |-
+          if (await quota.used(user) >= 10) return 429
+          queue: group by account, round-robin
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Quota
+              ok: 1
+              t: 0:00
+              log: ✓ account 77 capped at 10/day · extra jobs rejected
+              why: Fair.
+            - node: user
+              title: Others
+              ok: 1
+              t: 0:05
+              log: ✓ wait back to 2 minutes
+              why: Fixed.
+      - text: Add more workers
+        stars: 2
+        feedback: Workers can’t go faster than the provider’s rate limit, so the queue barely moves.
+        say: Still waiting an hour.
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: More workers
+              ok: 2
+              t: 0:00
+              log: ⚠ 429s from the provider · queue still 40,000
+              why: The limit is upstream.
+      - text: Delete the whole queue
+        stars: 1
+        feedback: Everyone’s jobs are lost, not just the script’s, and it will happen again tomorrow.
+        say: All reports lost.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Queue cleared
+              ok: 0
+              t: 0:00
+              log: "Error: 1,206 legitimate jobs lost"
+              why: No fix for the cause.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Why queue slow LLM jobs?
+        answers:
+          - It makes the model smarter
+          - Requests return fast and work runs at a rate within your limits
+          - Queues are free
+        correct: 1
+        why: Spikes wait instead of failing.
+      - q: Why limit usage per user?
+        answers:
+          - To annoy users
+          - So one account can’t use everyone’s capacity
+          - Providers require it
+        correct: 1
+        why: Fair sharing protects everyone.
+      - q: More workers didn’t make the queue faster. Why?
+        answers:
+          - Workers are broken
+          - The provider’s rate limit is the bottleneck
+          - The queue is full
+        correct: 1
+        why: You can only go as fast as the slowest limit.

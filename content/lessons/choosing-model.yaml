@@ -1,0 +1,250 @@
+id: choosing-model
+track: ai
+kind: cache
+title: Choosing a model
+summary: Quality, speed and price trade-offs.
+minutes: 7
+xp: 150
+notebook: Decide the quality bar first, then test candidate models on real examples and measure quality, latency and cost per task. Pick the cheapest one that passes. Hard reasoning → larger model; high volume, simple tasks → smaller model. Re-test when models change.
+explain:
+  question: How should you choose a model for a new feature?
+  ideas:
+    - Define what good enough means with real examples of the task
+    - Measure candidate models on those examples for quality, latency and cost
+    - Choose the cheapest, fastest model that meets the quality bar, and re-check when models change
+skills:
+  - Define a quality bar before choosing
+  - Compare models on quality, latency and cost per task
+  - Match model size to the task
+  - Re-evaluate when models are updated
+links:
+  - title: "Claude docs: Choosing a model"
+    url: https://platform.claude.com/docs/en/about-claude/models/choosing-a-model
+steps:
+  - type: concept
+    title: Bigger isn’t always better
+    body: Model families come in sizes. Larger models reason better and cost more per token; smaller ones are faster and cheaper and often good enough for simple, high-volume tasks. The right choice depends on the task, so measure on your own examples instead of guessing from benchmarks.
+    terms:
+      - term: Latency
+        meaning: How long until the answer arrives.
+      - term: Cost per task
+        meaning: Tokens per task × price, including retries.
+      - term: Quality bar
+        meaning: The minimum result that’s acceptable for this feature.
+      - term: Effort
+        meaning: How much the model thinks before answering; more effort, more tokens.
+  - type: build
+    title: Pick a model for ticket sorting
+    body: You’ll sort 2 million support tickets a month. Order the selection process.
+    start:
+      - pick
+    goal: The choice is based on measured quality, latency and cost on real tickets.
+    setup: &a1
+      nodes:
+        - user
+        - server
+        - llm
+    predict: "Before you run it: will you end up with the right model for the job?"
+    intro:
+      - node: user
+        title: New feature
+        ok: 1
+        t: 0/0
+        log: Sort 2M tickets/month into billing, shipping, technical
+        why: High volume, fairly simple task.
+    done:
+      node: server
+      title: Model chosen
+      log: ✓ small model · 97% accuracy · 0.4 s · €600/month
+      why: It passes the bar at a fraction of the cost of the largest model.
+    blocks:
+      - id: bar
+        name: Define the quality bar
+        node: server
+        log: ✓ ≥ 95% correct, < 1 s, < €2,000/month
+        why: Without a target you can’t tell good enough from not.
+      - id: set
+        name: Collect 200 real labelled tickets
+        node: server
+        log: ✓ 200 tickets with correct categories
+        why: Your data, not a generic benchmark.
+        needs:
+          - id: bar
+            log: "Error: labelled for what? no criteria"
+            why: Decide what you’re measuring first.
+      - id: test
+        name: Run small, medium and large models on them
+        node: llm
+        log: ✓ small 97% · medium 98% · large 98%
+        why: Measured on the actual task.
+        needs:
+          - id: set
+            log: "Error: nothing to test on"
+            why: You need the test tickets first.
+      - id: measure
+        name: Compare latency and monthly cost
+        node: server
+        log: ✓ small 0.4 s €600 · medium 0.9 s €2,400 · large 2.1 s €9,800
+        why: The quality difference is tiny; the cost difference isn’t.
+        needs:
+          - id: test
+            log: "Error: no results to compare"
+            why: Run the models first.
+      - id: pick
+        name: Pick the cheapest model that passes
+        node: server
+        log: ✓ small model
+        why: Meets every target.
+        needs:
+          - id: bar
+            log: |-
+              ⚠ picked the largest “to be safe”
+              Error: €9,800/month, 5× over budget
+            why: Choose against a bar, not a feeling.
+          - id: measure
+            log: |-
+              ⚠ picked on benchmarks alone
+              Error: chosen model 89% on your tickets
+            why: Measure on your own data.
+      - id: recheck
+        name: Re-run the tests when models update
+        node: server
+        log: "✓ scheduled: re-test on each new model version"
+        why: New versions can be better, cheaper, or behave differently.
+        missing: A model update could change accuracy without anyone noticing.
+  - type: choice
+    label: Ticket
+    title: Which model for the coding assistant?
+    body: "Leo: “Our in-app assistant helps developers debug multi-file problems. Users say answers are shallow.” It currently uses the smallest model at low effort."
+    setup: *a1
+    choices:
+      - text: Test a larger model or higher effort on real debugging sessions and switch if quality clearly improves
+        stars: 3
+        feedback: Hard, multi-step reasoning is exactly where larger models and more thinking pay off. Measure to confirm before switching.
+        say: Answers found the real bug.
+        stats:
+          - label: Answer quality
+            value: much better
+            score: 90
+          - label: Cost
+            value: higher, justified
+            score: 60
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Larger model
+              ok: 1
+              t: 6.0s
+              log: ✓ traced the bug across 3 files
+              why: Worth it for this task.
+      - text: Keep the small model and add “think carefully” to the prompt
+        stars: 2
+        feedback: Clearer instructions help a little, but a small model at low effort has limited depth for hard reasoning.
+        say: Slightly better, still shallow.
+        stats:
+          - label: Answer quality
+            value: slightly better
+            score: 40
+          - label: Cost
+            value: same
+            score: 85
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Small model
+              ok: 2
+              t: 1.0s
+              log: ⚠ suggests a generic fix
+              why: Not enough depth.
+      - text: Use the largest model at maximum effort for every feature in the app
+        stars: 1
+        feedback: Great for debugging, wasteful for simple features like autocomplete or tagging.
+        say: Great answers, huge bill.
+        stats:
+          - label: Answer quality
+            value: best
+            score: 95
+          - label: Cost
+            value: 8× overall
+            score: 10
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: All features
+              ok: 2
+              t: 0.0s
+              log: ⚠ autocomplete now 5 s and 20× the cost
+              why: Wrong fit for simple tasks.
+  - type: choice
+    label: Incident
+    title: Autocomplete takes 9 seconds
+    body: After switching everything to the largest model, search autocomplete takes 9 seconds and users have stopped using it.
+    error: "p95 latency /api/autocomplete: 9.2 s (target 0.5 s)"
+    setup: *a1
+    choices:
+      - text: Route autocomplete to a small, fast model at low effort; keep the large model where reasoning matters
+        stars: 3
+        feedback: Different tasks, different models. Autocomplete needs speed, not deep reasoning.
+        say: Suggestions in 0.3 s.
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Small model
+              ok: 1
+              t: 0.3s
+              log: ✓ 5 suggestions in 300 ms
+              why: Fast enough to feel instant.
+      - text: Show a loading spinner while it thinks
+        stars: 1
+        feedback: Nobody waits 9 seconds for a search suggestion.
+        say: Spinner… for 9 seconds.
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Typing
+              ok: 0
+              t: 9.2s
+              log: "Error: user already pressed Enter"
+              why: Too slow to be useful.
+      - text: Cache suggestions for common prefixes
+        stars: 2
+        feedback: Popular prefixes get fast, but every uncommon search is still 9 seconds.
+        say: Fast for common searches only.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Cache
+              ok: 2
+              t: 0.0s
+              log: ⚠ 40% hits fast · 60% still 9 s
+              why: Fixes part of it.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What should you do before comparing models?
+        answers:
+          - Pick the newest one
+          - Define the quality bar and collect real examples
+          - Read benchmark leaderboards
+        correct: 1
+        why: You can only judge against a target on your own data.
+      - q: Which task suits a small, fast model?
+        answers:
+          - Multi-file debugging
+          - Sorting millions of simple tickets
+          - Writing a legal analysis
+        correct: 1
+        why: High volume, simple decisions.
+      - q: Two models score 97% and 98% on your task; one costs 4× more. What now?
+        answers:
+          - Always take the better score
+          - Pick the cheaper one if 97% meets your bar
+          - Use both
+        correct: 1
+        why: Meet the bar at the lowest cost.

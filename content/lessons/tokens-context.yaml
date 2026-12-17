@@ -1,0 +1,261 @@
+id: tokens-context
+track: ai
+kind: cache
+title: Tokens and context
+summary: What the model sees and what it costs.
+minutes: 7
+xp: 150
+notebook: "The API is stateless: every request carries the system prompt + conversation so far. You pay per token in and out. Count tokens, and when a chat gets long, summarise older turns instead of dropping them blindly."
+explain:
+  question: Why does a chatbot “forget” earlier messages, and how do you fix it?
+  ideas:
+    - The API is stateless, so the model only sees what is in the current request
+    - If the app sends only the latest message or cuts history, earlier facts are gone
+    - Send the conversation each time and summarise older turns when it gets long, keeping the system prompt
+skills:
+  - Explain tokens and the context window
+  - Send conversation history correctly to a stateless API
+  - Estimate cost from input and output tokens
+  - Handle long conversations with summaries
+links:
+  - title: "Anthropic: Effective context engineering for AI agents"
+    url: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+steps:
+  - type: concept
+    title: The model only knows what you send
+    body: "An LLM reads tokens, chunks of about three quarters of a word. Every request is independent: the model remembers nothing between calls, so your app sends the system prompt and the whole conversation each time. Everything in the request counts toward the context window and toward the bill."
+    terms:
+      - term: Token
+        meaning: A piece of text the model reads or writes. You pay per token.
+      - term: Context window
+        meaning: "The most tokens one request can hold: prompt, history and answer."
+      - term: Stateless
+        meaning: The API keeps no memory between requests.
+      - term: System prompt
+        meaning: Standing instructions sent at the start of every request.
+  - type: build
+    title: Give the bot a memory
+    body: Order what your server does for each new chat message so the bot remembers the conversation and never overflows the context window.
+    start:
+      - send
+      - answer
+    goal: Each request carries the system prompt and the conversation, and long chats are summarised before they overflow.
+    setup: &a1
+      nodes:
+        - user
+        - server
+        - llm
+    predict: "Before you run it: will the bot remember the customer’s name from 20 messages ago?"
+    intro:
+      - node: user
+        title: Message 21
+        ok: 1
+        t: 0/0
+        log: 'User: "Can you send it to the address I gave you earlier?"'
+        why: This needs something said 15 messages ago.
+    done:
+      node: user
+      title: Remembered
+      log: ✓ "Sure, I’ll send it to Kaštel 12, Sarajevo."
+      why: The earlier facts were in the request, either word for word or in the summary.
+    blocks:
+      - id: history
+        name: Load the conversation so far
+        node: server
+        log: ✓ 20 earlier messages · 9,800 tokens
+        why: The API doesn’t keep it, so your app does.
+      - id: count
+        name: Count the tokens
+        node: server
+        log: ✓ 9,800 + 1,200 system prompt = 11,000 tokens
+        why: Know how close you are to the limit and what the request will cost.
+        needs:
+          - id: history
+            log: "Error: nothing to count yet"
+            why: Load the history first.
+        missing: You find out about the limit when a request fails.
+      - id: summarise
+        name: Summarise old turns past a threshold
+        node: llm
+        log: ✓ messages 1–12 → 400-token summary (address, order 1042, size 43)
+        why: Keeps the facts that matter while freeing space. The system prompt is never cut.
+        needs:
+          - id: count
+            log: "Error: summarised without knowing the size"
+            why: Count first so you only summarise when needed.
+        missing: Very long chats will eventually exceed the context window.
+      - id: send
+        name: Send system prompt + history + new message
+        node: llm
+        log: ✓ 4,100 input tokens · answer 60 tokens
+        why: The model sees everything it needs for this turn.
+        needs:
+          - id: history
+            log: |-
+              ⚠ sent only the new message
+              Error: "Which address do you mean?"
+            why: Without the history, the model has never seen the address.
+      - id: answer
+        name: Reply and save the turn
+        node: user
+        log: ✓ reply sent · turn saved to history
+        why: Save both sides so the next request includes them.
+        needs:
+          - id: send
+            log: "Error: no response to show"
+            why: Call the model first.
+  - type: choice
+    label: Ticket
+    title: The bot forgets
+    body: "Nina, product: “Customers tell the bot their order number, and ten messages later it asks for it again.” The app sends only the latest message to save tokens."
+    setup: *a1
+    choices:
+      - text: Send the conversation each time, and summarise older turns once it passes a token threshold
+        stars: 3
+        feedback: The model sees what was said, and summaries keep long chats affordable and inside the limit.
+        say: Order 1042, of course.
+        stats:
+          - label: Remembers
+            value: yes
+            score: 95
+          - label: Cost per chat
+            value: moderate
+            score: 70
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Build request
+              ok: 1
+              t: 0.0s
+              log: ✓ system + summary + last 8 turns
+              why: Everything relevant is in.
+            - node: llm
+              title: Answer
+              ok: 1
+              t: 1.2s
+              log: ✓ uses order 1042 from earlier
+              why: Remembered.
+      - text: Send the full history forever without any limit
+        stars: 2
+        feedback: It remembers, until long chats get slow and expensive and finally fail when they no longer fit.
+        say: Remembers, until it doesn’t.
+        stats:
+          - label: Remembers
+            value: until the limit
+            score: 60
+          - label: Cost per chat
+            value: grows every turn
+            score: 25
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Message 300
+              ok: 0
+              t: 8.0s
+              log: "Error: prompt is too long"
+              why: Unbounded history eventually overflows.
+      - text: Use a bigger model
+        stars: 1
+        feedback: A bigger model still only sees what you send. If the order number isn’t in the request, no model can know it.
+        say: What’s your order number?
+        stats:
+          - label: Remembers
+            value: no
+            score: 5
+          - label: Cost per chat
+            value: higher
+            score: 30
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Answer
+              ok: 0
+              t: 2.0s
+              log: 'Error: "Could you tell me your order number?"'
+              why: Same missing context.
+  - type: choice
+    label: Incident
+    title: Long chats start failing
+    body: Power users with very long chats now get an error on every message.
+    error: "400 invalid_request_error: prompt is too long: 1,031,882 tokens > 1,000,000 maximum"
+    setup: *a1
+    choices:
+      - text: Drop the oldest messages until it fits, keeping the system prompt
+        stars: 2
+        feedback: It stops the errors, but facts from early in the chat silently disappear.
+        say: Works, but forgot the address.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Trim
+              ok: 2
+              t: 0.0s
+              log: ⚠ dropped messages 1–140
+              why: Including the delivery address.
+            - node: user
+              title: Answer
+              ok: 2
+              t: 1.5s
+              log: ⚠ "What’s your address?"
+              why: Lost context.
+      - text: Summarise older turns into a short memory block before each request once you pass a threshold
+        stars: 3
+        feedback: The important facts survive in a compact summary, and requests stay well inside the limit.
+        say: Fits, and still remembers.
+        code: if (tokens > 150_000) history = [summary(history.slice(0, -20)), ...history.slice(-20)]
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Summarise
+              ok: 1
+              t: 2.0s
+              log: ✓ 140 messages → 600-token summary
+              why: Facts kept.
+            - node: user
+              title: Answer
+              ok: 1
+              t: 3.1s
+              log: ✓ uses the address from the summary
+              why: Fixed.
+      - text: Start a new empty chat when it’s too long, without telling the user
+        stars: 1
+        feedback: The bot suddenly knows nothing about the conversation, and the user has no idea why.
+        say: Hi! How can I help?
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Answer
+              ok: 0
+              t: 1.0s
+              log: "Error: bot forgot the whole conversation"
+              why: Confusing and frustrating.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Why must the app send the conversation history each time?
+        answers:
+          - The API is stateless and remembers nothing between requests
+          - It makes answers faster
+          - It’s required for billing
+        correct: 0
+        why: Each request is all the model sees.
+      - q: What do you pay for?
+        answers:
+          - Only the answer
+          - Input and output tokens
+          - The number of requests
+        correct: 1
+        why: Long prompts cost money even when answers are short.
+      - q: A chat no longer fits in the context window. Best fix?
+        answers:
+          - Delete the oldest messages blindly
+          - Summarise older turns and keep recent ones
+          - Use a bigger model
+        correct: 1
+        why: Summaries keep the facts while freeing space.

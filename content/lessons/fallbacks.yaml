@@ -1,0 +1,260 @@
+id: fallbacks
+track: ai
+kind: cache
+title: Fallbacks
+summary: Keep working when a provider fails.
+minutes: 7
+xp: 150
+notebook: Set a timeout, retry 429/5xx with exponential backoff and jitter (honour retry-after), fall back to another model or a simpler answer, and tell the user plainly when you can’t. Never retry 400s; never retry without a limit.
+explain:
+  question: Why retry with exponential backoff and a limit instead of retrying immediately?
+  ideas:
+    - Immediate retries from many clients add load when the provider is already struggling
+    - Backoff with jitter spreads retries out and gives the service time to recover
+    - A retry limit plus a fallback stops endless waiting and gives users an answer or a clear message
+skills:
+  - Set timeouts on LLM calls
+  - Retry the right errors with backoff and jitter
+  - Fall back to another model or a degraded answer
+  - Avoid retry storms during an outage
+links:
+  - title: "AWS: Timeouts, retries and backoff with jitter"
+    url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+steps:
+  - type: concept
+    title: Plan for the bad minute
+    body: "Any API has bad minutes: rate limits, overloaded servers, slow responses. A resilient app sets a timeout, retries only errors that can succeed later, waits longer between each retry, and has a fallback: another model, a cached answer, or an honest message."
+    terms:
+      - term: Timeout
+        meaning: Give up on a call after a set time instead of waiting forever.
+      - term: Backoff
+        meaning: "Waiting longer between each retry: 1 s, 2 s, 4 s…"
+      - term: Jitter
+        meaning: Random extra wait so many clients don’t retry at the same moment.
+      - term: Fallback
+        meaning: A second option when the first one fails.
+  - type: build
+    title: Make the chat call resilient
+    body: The provider returns 529 overloaded for a few minutes. Order the call handling so users still get a reply.
+    start:
+      - call
+      - retry
+    goal: Calls time out, retry with backoff, fall back, and degrade gracefully.
+    setup: &a1
+      nodes:
+        - user
+        - server
+        - llm
+    predict: "Before you run it: will users get a reply during the outage?"
+    intro:
+      - node: user
+        title: Message
+        ok: 1
+        t: 0/0
+        log: 'User: "Where is my order?"'
+        why: During a provider hiccup.
+    done:
+      node: user
+      title: Answered anyway
+      log: ✓ answered by the fallback model in 3.1 s
+      why: Retries handled the blip; the fallback handled the outage.
+    blocks:
+      - id: timeout
+        name: Set a timeout
+        node: server
+        code: "timeout: 20_000"
+        log: ✓ calls give up after 20 s
+        why: A hung call shouldn’t hold the user forever.
+      - id: call
+        name: Call the primary model
+        node: llm
+        log: ⚠ 529 overloaded_error
+        why: The provider is overloaded right now.
+        needs:
+          - id: timeout
+            log: |-
+              ⚠ no timeout
+              Error: request hung for 10 minutes
+            why: Always bound how long you wait.
+      - id: retry
+        name: Retry 429/5xx with backoff and jitter
+        node: server
+        code: "maxRetries: 3  // waits ~1 s, 2 s, 4 s + jitter; honours retry-after"
+        log: ⚠ 3 retries · still overloaded
+        why: Short blips recover on retry. Never retry 400s; they’ll fail the same way.
+        needs:
+          - id: call
+            log: "Error: nothing to retry"
+            why: Make the call first.
+      - id: fallback
+        name: Fall back to a second model
+        node: llm
+        log: ✓ fallback model answered
+        why: A different model or provider can cover an outage.
+        needs:
+          - id: retry
+            log: |-
+              ⚠ fell back on the first error
+              Error: 2× cost from switching on every brief blip
+            why: Retry briefly first; fall back when retries fail.
+        missing: During a real outage, every user gets an error.
+      - id: degrade
+        name: If everything fails, say so plainly
+        node: user
+        code: '"Our assistant is busy right now. Your order status: shipped (tracking link)."'
+        log: ✓ helpful message with what we do know
+        why: A clear, useful message beats a spinner or a stack trace.
+        missing: Users see a generic error page.
+  - type: choice
+    label: Ticket
+    title: Plan for a provider outage
+    body: "Mila: “Last month our LLM provider had a 40-minute outage and our support bot was down the whole time. What do we change?”"
+    setup: *a1
+    choices:
+      - text: Retries with backoff for short blips, plus a fallback model and a degraded mode with cached FAQ answers
+        stars: 3
+        feedback: Short problems are absorbed by retries, long ones by the fallback, and the worst case still helps users.
+        say: Answered during the outage.
+        stats:
+          - label: Availability
+            value: high
+            score: 90
+          - label: Complexity
+            value: moderate
+            score: 60
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Primary down
+              ok: 2
+              t: 0:00
+              log: ⚠ 529 after 3 retries
+              why: Outage.
+            - node: llm
+              title: Fallback
+              ok: 1
+              t: 0:03
+              log: ✓ fallback model answered
+              why: Users barely notice.
+      - text: Retry every failed request immediately until it works
+        stars: 1
+        feedback: Thousands of instant retries add load to a struggling service and keep users waiting forever.
+        say: Still waiting…
+        stats:
+          - label: Availability
+            value: none
+            score: 5
+          - label: Complexity
+            value: low
+            score: 80
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Retry storm
+              ok: 0
+              t: 0:00
+              log: "Error: 40,000 retries per minute · rate limited"
+              why: Made it worse.
+      - text: Show “AI unavailable” and a contact form during outages
+        stars: 2
+        feedback: Honest and simple, but every customer is blocked for the whole outage.
+        say: Please use the contact form.
+        stats:
+          - label: Availability
+            value: degraded
+            score: 40
+          - label: Complexity
+            value: low
+            score: 85
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Outage
+              ok: 2
+              t: 0:00
+              log: ⚠ 40 minutes of contact-form only
+              why: Safe, not helpful.
+  - type: choice
+    label: Incident
+    title: The retry storm
+    body: During a brief rate limit, your error rate jumped from 2% to 60% and stayed there for 20 minutes.
+    error: |-
+      429 rate_limit_error ×38,412 in 5 minutes
+      client config: retries: 10, delay: 0 ms
+    setup: *a1
+    choices:
+      - text: Use exponential backoff with jitter, honour retry-after, cap retries at 3
+        stars: 3
+        feedback: Spaced-out retries let the limit reset instead of hammering it, and the cap stops endless loops.
+        say: Recovered in under a minute.
+        code: |-
+          maxRetries: 3
+          // wait = min(30s, 2^attempt s) + random jitter, or retry-after if sent
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Backoff
+              ok: 1
+              t: 0:40
+              log: ✓ retries spread out · limit resets
+              why: Recovery instead of a pile-up.
+            - node: user
+              title: Replies
+              ok: 1
+              t: 0:50
+              log: ✓ error rate back to 0.5%
+              why: Fixed.
+      - text: Increase retries from 10 to 50
+        stars: 1
+        feedback: More instant retries means even more load on the limit.
+        say: Worse.
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Retries
+              ok: 0
+              t: 0:00
+              log: "Error: 190,000 requests in 5 minutes"
+              why: Amplified the problem.
+      - text: Turn retries off completely
+        stars: 2
+        feedback: No more storm, but every brief blip now reaches users as an error.
+        say: Errors on every blip.
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Replies
+              ok: 2
+              t: 0:00
+              log: ⚠ 3% errors on normal days
+              why: Lost the benefit of retries.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Which error should you not retry?
+        answers:
+          - 429 rate limited
+          - 529 overloaded
+          - 400 invalid request
+        correct: 2
+        why: A bad request will fail the same way every time.
+      - q: Why add jitter to backoff?
+        answers:
+          - To make it slower
+          - So many clients don’t retry at the same moment
+          - Providers require it
+        correct: 1
+        why: Spreading retries avoids synchronized spikes.
+      - q: Retries didn’t help; the provider is down. What now?
+        answers:
+          - Retry forever
+          - Use the fallback model or a degraded answer
+          - Crash the app
+        correct: 1
+        why: Have a plan B.

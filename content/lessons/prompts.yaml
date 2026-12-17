@@ -1,0 +1,257 @@
+id: prompts
+track: ai
+kind: cache
+title: Prompts
+summary: Clear instructions, examples, structure.
+minutes: 8
+xp: 150
+notebook: "Good prompts: say who it helps and why, state the task plainly, show 2–3 examples, define the output (structured outputs for JSON), and put user data inside tags. Shouting in capitals is not a technique."
+explain:
+  question: What makes a prompt reliable for a production feature?
+  ideas:
+    - Clear context and a plainly stated task, including what good looks like
+    - A few examples that show the expected style or format
+    - A defined output format, ideally enforced with structured outputs, and user data kept separate in tags
+skills:
+  - Write a clear task with context
+  - Use examples to show the expected output
+  - Get reliable JSON with structured outputs
+  - Keep user input separate from instructions
+links:
+  - title: "Claude docs: Prompt engineering overview"
+    url: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview
+steps:
+  - type: concept
+    title: Write it like a brief for a new colleague
+    body: A model does what the prompt makes clear, nothing more. Explain who it’s helping and why, describe the task and what a good result looks like, show a couple of examples, and say exactly what shape the output should have. Keep the user’s text separate so it reads as data.
+    terms:
+      - term: System prompt
+        meaning: Standing context and instructions for every request.
+      - term: Few-shot
+        meaning: Including a few input → output examples in the prompt.
+      - term: Structured outputs
+        meaning: The API guarantees the reply matches your JSON schema.
+      - term: XML tags
+        meaning: Labels like <ticket>…</ticket> that separate data from instructions.
+  - type: build
+    title: Write the ticket classifier prompt
+    body: The app sorts support tickets into billing, shipping or technical, with a short reason. Order the parts of the request.
+    start:
+      - format
+      - task
+    goal: The prompt gives context, a clear task, examples, a schema and the ticket in tags.
+    setup: &a1
+      nodes:
+        - user
+        - server
+        - llm
+    predict: "Before you run it: will every reply be valid, correct JSON?"
+    intro:
+      - node: user
+        title: New ticket
+        ok: 1
+        t: 0/0
+        log: '"I was charged twice for order 1042"'
+        why: A customer writes in.
+    done:
+      node: server
+      title: Classified
+      log: '✓ { "category": "billing", "reason": "duplicate charge" }'
+      why: Clear context, examples and a schema make the output predictable.
+    blocks:
+      - id: context
+        name: Say who it’s for and why
+        node: server
+        code: You sort support tickets for a shoe shop so the right team answers within an hour.
+        log: ✓ context added
+        why: Knowing the goal helps the model make sensible calls on edge cases.
+      - id: task
+        name: State the task and the categories
+        node: server
+        code: "Choose one category: billing, shipping or technical. Give a one-line reason."
+        log: ✓ task defined
+        why: A plain, specific task leaves little to guess.
+        needs:
+          - id: context
+            log: '⚠ no context: "technical" for a refund question'
+            why: Without the purpose, edge cases go the wrong way.
+      - id: examples
+        name: Add two examples
+        node: server
+        code: |-
+          <example>Parcel never arrived → shipping</example>
+          <example>App crashes at checkout → technical</example>
+        log: ✓ 2 examples
+        why: Examples show the style and the boundaries better than rules.
+        needs:
+          - id: task
+            log: "Error: examples for which task?"
+            why: Describe the task before showing examples.
+        missing: Borderline tickets are classified inconsistently.
+      - id: format
+        name: Enforce the output with a JSON schema
+        node: llm
+        code: 'output_config: { format: { type: "json_schema", schema: TicketSchema } }'
+        log: ✓ reply always matches the schema
+        why: Structured outputs guarantee parseable JSON with the right fields.
+        needs:
+          - id: task
+            log: "Error: schema for which task?"
+            why: Define the task first.
+      - id: data
+        name: Put the ticket inside tags
+        node: llm
+        code: |-
+          <ticket>
+          I was charged twice for order 1042
+          </ticket>
+        log: ✓ ticket sent as data
+        why: Tags keep the customer’s text separate from your instructions.
+        needs:
+          - id: format
+            log: |-
+              ⚠ no schema
+              Error: "Sure! This looks like billing." (not JSON)
+            why: Without a schema, replies drift into prose.
+  - type: choice
+    label: Ticket
+    title: Replies are long and inconsistent
+    body: "Sam, support lead: “The bot’s replies are three paragraphs long and each one sounds different.”"
+    setup: *a1
+    choices:
+      - text: Add “BE CONCISE!!!” in capitals to the prompt
+        stars: 1
+        feedback: Shouting doesn’t explain what concise means here. Replies get a bit shorter, still inconsistent.
+        say: Shorter, still all over the place.
+        stats:
+          - label: Consistency
+            value: low
+            score: 25
+          - label: Length
+            value: varies
+            score: 40
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Reply
+              ok: 2
+              t: 1.5s
+              log: ⚠ 2 paragraphs, different tone each time
+              why: Vague instruction, vague result.
+      - text: Describe the audience and length (“2–3 sentences, friendly, plain words”) and add three example replies
+        stars: 3
+        feedback: Clear, specific guidance plus examples gives a consistent voice and length.
+        say: Short, friendly, consistent.
+        code: |-
+          Write 2–3 sentences in a friendly, plain tone. Start with the answer.
+          <example>…</example> ×3
+        stats:
+          - label: Consistency
+            value: high
+            score: 90
+          - label: Length
+            value: 2–3 sentences
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Reply
+              ok: 1
+              t: 1.1s
+              log: ✓ 2 sentences, answer first
+              why: Matches the examples.
+      - text: Generate three replies and pick the shortest
+        stars: 2
+        feedback: Shorter replies, at three times the cost, and still no consistent tone.
+        say: Short, 3× the cost.
+        stats:
+          - label: Consistency
+            value: medium
+            score: 45
+          - label: Cost
+            value: 3×
+            score: 20
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: 3 replies
+              ok: 2
+              t: 3.0s
+              log: ⚠ 3 calls per ticket
+              why: Paying to work around a vague prompt.
+  - type: choice
+    label: Incident
+    title: JSON.parse keeps failing
+    body: The classifier crashes on about 2% of tickets.
+    error: |-
+      SyntaxError: Unexpected token 'H', "Here is th"... is not valid JSON
+        model output: Here is the classification: {"category": "billing"}
+    setup: *a1
+    choices:
+      - text: Use structured outputs with a JSON schema
+        stars: 3
+        feedback: The API constrains the reply to your schema, so there’s nothing extra to strip and no missing fields.
+        say: 0 parse errors.
+        code: "output_config: { format: zodOutputFormat(TicketSchema) }"
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Reply
+              ok: 1
+              t: 1.0s
+              log: ✓ {"category":"billing","reason":"duplicate charge"}
+              why: Always valid.
+      - text: Cut everything before the first { with a regular expression
+        stars: 2
+        feedback: It fixes this case, but not missing fields, trailing text or invalid values.
+        say: Fewer crashes, new edge cases.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Regex
+              ok: 2
+              t: 0.0s
+              log: '⚠ {"category": "Billing "} → unknown category'
+              why: Parsed, but wrong.
+      - text: Retry until the reply parses
+        stars: 1
+        feedback: You pay for every failed attempt, and some requests loop several times.
+        say: Parses eventually, costs more.
+        run:
+          setup: {}
+          events:
+            - node: llm
+              title: Retries
+              ok: 2
+              t: 4.0s
+              log: ⚠ 3 attempts for one ticket
+              why: Expensive guessing.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What helps a model most with edge cases?
+        answers:
+          - Capital letters
+          - Context about the goal and a few examples
+          - A longer list of rules in random order
+        correct: 1
+        why: Understanding why and seeing examples beats shouting.
+      - q: How do you get reliably parseable JSON?
+        answers:
+          - Ask nicely
+          - Structured outputs with a schema
+          - Regex the reply
+        correct: 1
+        why: The API enforces the schema.
+      - q: Why put user text inside tags?
+        answers:
+          - It’s faster
+          - It keeps data separate from your instructions
+          - Models require XML
+        correct: 1
+        why: Clear boundaries make the user’s text read as data.
