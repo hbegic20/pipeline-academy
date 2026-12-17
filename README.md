@@ -1,5 +1,7 @@
 # StackQuest
 
+**Play it:** https://pipeline-course.vercel.app
+
 Learn how software systems work by watching them run in 3D. Two tracks so far: **DevOps** (playable: *CI with GitHub Actions*) and **AI engineering** (playable: *LLMs, tools and MCP*).
 
 ## Run it
