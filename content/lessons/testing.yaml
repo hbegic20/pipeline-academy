@@ -1,0 +1,245 @@
+id: testing
+track: next
+kind: ci
+title: Testing
+summary: Vitest, Testing Library, Playwright.
+minutes: 8
+xp: 150
+notebook: "Many fast unit tests (Vitest), some component tests (Testing Library: query like a user), a few end-to-end tests (Playwright) for critical flows. All run in CI before merge. Fix flaky tests, never sleep()."
+explain:
+  question: Why have many unit tests but only a few end-to-end tests?
+  ideas:
+    - Unit tests are fast and pinpoint exactly what broke
+    - End-to-end tests check whole flows like checkout but are slower and more fragile
+    - A few end-to-end tests on critical paths plus many unit tests give confidence without a slow, flaky suite
+skills:
+  - Write a unit test with Vitest
+  - Test a component the way a user uses it
+  - Cover a critical flow with a Playwright test
+  - Fix flaky tests instead of retrying them
+links:
+  - title: "Next.js docs: Testing"
+    url: https://nextjs.org/docs/app/guides/testing
+steps:
+  - type: concept
+    title: Different tests, different jobs
+    body: Unit tests check one function in milliseconds. Component tests render a component and click it like a user would. End-to-end tests drive a real browser through a whole flow, like checkout. Run them all in CI so a pull request can’t merge if any of them fail.
+    terms:
+      - term: Unit test
+        meaning: Checks one function in isolation. Fast, precise.
+      - term: Component test
+        meaning: Renders a component and interacts with it like a user.
+      - term: End-to-end test
+        meaning: Drives a real browser through a full flow.
+      - term: Flaky test
+        meaning: Sometimes passes, sometimes fails, with no code change.
+  - type: build
+    title: Add tests to CI
+    body: Order a CI job that runs the fast tests first and the slow browser tests last, against a real build.
+    start:
+      - install
+      - e2e
+    goal: Unit and component tests run before the build, and end-to-end tests run against it.
+    predict: "Before you run it: would this catch a broken checkout?"
+    intro:
+      - node: laptop
+        title: git push
+        ok: 1
+        t: 0/0
+        log: $ git push origin fix/cart-total
+        why: A pull request starts CI.
+    done:
+      title: All green
+      log: ✓ 212 unit · 38 component · 6 e2e passed
+      why: Fast feedback first, then the slow but realistic checks.
+    blocks:
+      - id: install
+        name: Install dependencies
+        code: "- run: npm ci"
+        log: ✓ installed
+        why: Same as any CI job.
+      - id: unit
+        name: Run unit tests (Vitest)
+        code: "- run: npx vitest run"
+        log: ✓ 212 passed in 4.1 s
+        why: "Fast and precise: they fail in seconds and point at the exact function."
+        needs:
+          - id: install
+            log: "sh: vitest: not found"
+            why: Install first.
+        missing: Logic bugs like a wrong total are only caught by the slow browser tests, if at all.
+      - id: component
+        name: Run component tests (Testing Library)
+        code: 'expect(screen.getByRole("button", { name: "Add to cart" })).toBeEnabled()'
+        log: ✓ 38 passed in 9 s
+        why: "They use the page the way users do: by role and label, not by CSS class."
+        needs:
+          - id: install
+            log: "sh: vitest: not found"
+            why: Install first.
+      - id: build
+        name: Build the app
+        code: "- run: npm run build"
+        log: ✓ Compiled successfully
+        why: End-to-end tests should run against the real production build.
+        needs:
+          - id: install
+            log: "sh: next: not found"
+            why: Install first.
+      - id: e2e
+        name: Run end-to-end tests (Playwright)
+        code: "- run: npx playwright test"
+        log: "✓ 6 passed: sign in, search, add to cart, checkout…"
+        why: A real browser checks the flows that make money.
+        needs:
+          - id: install
+            log: "sh: playwright: not found"
+            why: Install first.
+          - id: build
+            log: "Error: no production build found in .next"
+            why: Build first so the tests run against what you’ll ship.
+  - type: choice
+    label: Ticket
+    title: Checkout broke again
+    body: "Mila: “Checkout broke twice this month after harmless-looking refactors. What tests do we add?”"
+    choices:
+      - text: One Playwright test for the checkout flow, plus unit tests for the cart total logic
+        stars: 3
+        feedback: The end-to-end test guards the money path, and the unit tests pinpoint exactly which calculation broke.
+        code: |-
+          test("customer can check out", async ({ page }) => {
+            await page.goto("/products/trail-shoes")
+            await page.getByRole("button", { name: "Add to cart" }).click()
+            await page.getByRole("link", { name: "Checkout" }).click()
+            await expect(page.getByText("Order confirmed")).toBeVisible()
+          })
+        stats:
+          - label: Checkout covered
+            value: yes
+            score: 95
+          - label: Suite speed
+            value: fast
+            score: 85
+        run:
+          events:
+            - node: github
+              title: PR with a broken refactor
+              ok: 1
+              t: 0:00
+              log: ✓ CI started
+              why: Same kind of refactor.
+            - node: preview
+              title: Caught
+              ok: 0
+              t: 1:40
+              log: |-
+                FAIL cart.test.ts › total with discount
+                expected 42.00, received 46.20
+              why: Blocked before merge.
+      - text: End-to-end tests for every page and every button
+        stars: 2
+        feedback: It would catch it, but a 40-minute, flaky suite gets ignored or turned off within a month.
+        stats:
+          - label: Checkout covered
+            value: yes
+            score: 90
+          - label: Suite speed
+            value: 40 min, flaky
+            score: 15
+        run:
+          events:
+            - node: preview
+              title: CI
+              ok: 2
+              t: 40:00
+              log: ⚠ 3 random failures · retried twice
+              why: Too slow and fragile to trust.
+      - text: Ask people to test checkout by hand before each release
+        stars: 1
+        feedback: Manual checks get skipped on busy days, which is exactly when refactors happen.
+        stats:
+          - label: Checkout covered
+            value: sometimes
+            score: 30
+          - label: Suite speed
+            value: n/a
+            score: 50
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Friday release
+              ok: 0
+              t: 0:00
+              log: "Error: checkout broken · manual test skipped"
+              why: Nobody had time.
+  - type: choice
+    label: Incident
+    title: The test that fails one time in five
+    body: The checkout end-to-end test fails randomly. People have started clicking “Re-run” until it’s green.
+    error: |-
+      await page.click("#confirm")
+      await page.waitForTimeout(2000)
+      expect(await page.textContent(".status")).toBe("Order confirmed")
+      → received "Processing…" (1 run in 5)
+    choices:
+      - text: "Wait for the result instead of sleeping: use an assertion that retries until the text appears"
+        stars: 3
+        feedback: A fixed sleep guesses how long the server takes. A web-first assertion waits exactly as long as needed, up to a timeout.
+        code: |-
+          await page.getByRole("button", { name: "Confirm" }).click()
+          await expect(page.getByText("Order confirmed")).toBeVisible()
+        run:
+          events:
+            - node: preview
+              title: 100 runs
+              ok: 1
+              t: 0:00
+              log: ✓ 100 of 100 passed
+              why: No more guessing.
+      - text: Increase the sleep to 10 seconds
+        stars: 2
+        feedback: It fails less often, but every run is now 8 seconds slower, and it will still fail on a slow day.
+        run:
+          events:
+            - node: preview
+              title: 100 runs
+              ok: 2
+              t: 0:00
+              log: ⚠ 99 of 100 passed · +13 minutes per day of CI
+              why: Slower and still flaky.
+      - text: Turn on automatic retries and move on
+        stars: 1
+        feedback: Retries hide flakiness, including the day the flakiness is a real bug that only sometimes happens.
+        run:
+          events:
+            - node: preview
+              title: CI
+              ok: 2
+              t: 0:00
+              log: ⚠ passed on retry 3 · real race condition hidden
+              why: Green, but you learned nothing.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Which test should check that a discount is calculated correctly?
+        answers:
+          - An end-to-end test
+          - A unit test
+          - A manual test
+        correct: 1
+        why: Fast, precise and easy to cover many cases.
+      - q: How should a component test find a button?
+        answers:
+          - By its CSS class
+          - By its role and name, like a user would
+          - By its position
+        correct: 1
+        why: Tests that use the page like users do break less on refactors.
+      - q: A test sleeps 2 seconds and sometimes fails. What’s the fix?
+        answers:
+          - Sleep longer
+          - Wait for the expected result with a retrying assertion
+          - Delete the test
+        correct: 1
+        why: Wait for what you expect, not for a guess.

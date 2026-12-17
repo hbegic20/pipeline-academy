@@ -1,0 +1,241 @@
+id: linux-shell
+track: devops
+kind: ci
+title: Linux and the shell
+summary: Processes, files, permissions, SSH.
+minutes: 8
+xp: 150
+notebook: "ssh in → systemctl status → journalctl -u <service> → fix the cause (permissions: chown/chmod, disk: df -h) → restart → check again. Never chmod 777; give the service user only what it needs."
+explain:
+  question: A service won’t start on a Linux server. How do you find out why before changing anything?
+  ideas:
+    - Check the service’s status to see if and how it failed
+    - Read its logs, for example with journalctl, for the actual error
+    - Fix the specific cause, such as permissions or disk space, then restart and check again
+skills:
+  - Connect to a server with SSH keys
+  - Check a service with systemctl and read its logs
+  - Fix file permissions without chmod 777
+  - Find what filled up the disk
+links:
+  - title: The Linux command line (free book)
+    url: https://linuxcommand.org/tlcl.php
+steps:
+  - type: concept
+    title: A server is just a computer you can’t see
+    body: "Most servers run Linux, and you work on them through a shell over SSH. Programs run as processes owned by users; files have an owner and permissions; services are started and watched by systemd. When something breaks, you look before you change: status, logs, then the fix."
+    terms:
+      - term: SSH
+        meaning: An encrypted remote shell, usually with a key instead of a password.
+      - term: Process
+        meaning: A running program, owned by a user, with a PID.
+      - term: Permissions
+        meaning: "Who may read, write or run a file: owner, group, others."
+      - term: systemd
+        meaning: Starts services, restarts them, and keeps their logs (journalctl).
+  - type: build
+    title: Bring the app back up
+    body: The shop’s app service stopped after a deploy. Order your steps on the server.
+    start:
+      - ssh
+      - restart
+    goal: You find the cause in the logs, fix it, restart, and confirm it’s running.
+    target: prod
+    predict: "Before you run it: will the app stay up this time?"
+    intro:
+      - node: laptop
+        title: Alert
+        ok: 1
+        t: 0/0
+        log: ⚠ shop.service is not running on web-1
+        why: Monitoring says the app is down.
+    done:
+      title: App running
+      log: ✓ shop.service active (running) · health check 200
+      why: You found the real cause, so the restart sticks.
+    blocks:
+      - id: ssh
+        name: SSH into the server
+        code: $ ssh deploy@web-1
+        log: ✓ deploy@web-1:~$
+        why: Key-based login; no password typed.
+      - id: status
+        name: Check the service status
+        code: $ systemctl status shop
+        log: ✗ failed (exit code 1) since 10:02
+        why: It started and crashed. Now find out why.
+        needs:
+          - id: ssh
+            log: "Error: shop: command not found on your laptop"
+            why: You need to be on the server.
+      - id: logs
+        name: Read the service logs
+        code: $ journalctl -u shop -n 20
+        log: "Error: EACCES: permission denied, open '/var/app/uploads/tmp'"
+        why: "The real error: the app can’t write to its uploads folder."
+        needs:
+          - id: status
+            log: "Error: logs for which service?"
+            why: Check the status first to see what failed.
+      - id: fix
+        name: Give the app user ownership of the folder
+        code: $ sudo chown -R shop:shop /var/app/uploads
+        log: ✓ /var/app/uploads owned by shop
+        why: The deploy recreated the folder as root. The app’s own user needs to own it, nobody else.
+        needs:
+          - id: logs
+            log: |-
+              ⚠ guessed: chmod -R 777 /var/app
+              Error: every user on the server can now change the app’s files
+            why: Read the logs before you change anything, and fix only what’s broken.
+      - id: restart
+        name: Restart the service
+        code: $ sudo systemctl restart shop
+        log: ✓ shop.service started
+        why: Now it starts with the cause fixed.
+        needs:
+          - id: ssh
+            log: "Error: not connected to web-1"
+            why: Connect first.
+          - id: fix
+            log: "✓ started… Error: crashed again after 3 s (permission denied)"
+            why: Restarting without fixing the cause just repeats the crash.
+      - id: verify
+        name: Check it’s healthy
+        code: $ curl -fsS localhost:3000/health
+        log: ✓ 200 OK
+        why: Confirm it works, don’t assume.
+        needs:
+          - id: restart
+            log: "curl: (7) Failed to connect to localhost port 3000"
+            why: The service isn’t running yet.
+        missing: You don’t know whether it really came back.
+  - type: choice
+    label: Ticket
+    title: Sharing server access
+    body: "Leo, new on the team: “Can someone send me the root password for web-1? I need to read the logs.”"
+    choices:
+      - text: Send him the root password in chat
+        stars: 1
+        feedback: Now the password is in chat history, shared by several people, and nobody can tell who did what as root.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Audit
+              ok: 0
+              t: 0:00
+              log: "Error: 6 people use root · no way to tell who ran what"
+              why: Shared accounts make every action anonymous.
+      - text: Create a personal account for Leo with his SSH public key, in a group that can read logs
+        stars: 3
+        feedback: Each person has their own key and only the access they need. Removing someone later is one command.
+        code: |-
+          $ sudo useradd -m -G systemd-journal leo
+          $ sudo install -d -m 700 -o leo /home/leo/.ssh
+          $ echo "ssh-ed25519 AAAA… leo@laptop" | sudo tee /home/leo/.ssh/authorized_keys
+        run:
+          events:
+            - node: github
+              title: Account created
+              ok: 1
+              t: 0:00
+              log: ✓ user leo · group systemd-journal
+              why: Read logs, nothing more.
+            - node: preview
+              title: Leo logs in
+              ok: 1
+              t: 0:02
+              log: ✓ ssh leo@web-1 · journalctl works
+              why: With his own key.
+      - text: Give him sudo on every server so he’s never blocked
+        stars: 2
+        feedback: He can do his job, but also everything else. Start with what the task needs and add more when there’s a reason.
+        run:
+          events:
+            - node: github
+              title: sudo everywhere
+              ok: 2
+              t: 0:00
+              log: ⚠ leo can change anything on 12 servers
+              why: More access than the task needs.
+  - type: choice
+    label: Incident
+    title: No space left on device
+    body: The app can’t save orders. The database logs say the disk is full.
+    error: |-
+      ERROR: could not extend file: No space left on device
+      $ df -h /
+      /dev/sda1   40G   40G     0 100% /
+    choices:
+      - text: Delete files in /var/lib until there’s space
+        stars: 1
+        feedback: /var/lib holds the database’s own data. Deleting there to make space can destroy the data you’re trying to save.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Database
+              ok: 0
+              t: 0:00
+              log: 'Error: PANIC: could not open file "base/16384/2619"'
+              why: You deleted database files.
+      - text: Find what’s big with du, clean the old logs, then set up log rotation and a disk alert
+        stars: 3
+        feedback: "Measure first: 31 GB of old app logs. Delete those safely, then make sure logs rotate and you’re warned at 80% next time."
+        code: |-
+          $ sudo du -xh / --max-depth=2 | sort -h | tail
+          31G  /var/log/shop
+          $ sudo find /var/log/shop -name '*.log.*' -mtime +7 -delete
+          # logrotate: daily, keep 7 · alert when disk > 80%
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Cleaned
+              ok: 1
+              t: 0:00
+              log: ✓ 29 GB freed from old app logs
+              why: The right files.
+            - node: prod
+              title: Orders
+              ok: 1
+              t: 0:01
+              log: ✓ orders saving again · disk 28%
+              why: And rotation keeps it that way.
+      - text: Resize the disk to 200 GB
+        stars: 2
+        feedback: It buys time, but the logs keep growing until the bigger disk is full too.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Orders
+              ok: 2
+              t: 0:10
+              log: ⚠ working · logs still growing 1 GB a day
+              why: Same problem, later.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: A service crashed. What do you look at first?
+        answers:
+          - Restart it right away
+          - Its status and its logs
+          - Reboot the server
+        correct: 1
+        why: "Look before you change: the logs usually say exactly what’s wrong."
+      - q: The app can’t write to a folder. What’s the right fix?
+        answers:
+          - chmod -R 777
+          - Make the app’s user the owner of that folder
+          - Run the app as root
+        correct: 1
+        why: Give exactly the access needed, to exactly the user that needs it.
+      - q: How should a new teammate get server access?
+        answers:
+          - Share the root password
+          - A personal account with their own SSH key and limited rights
+          - Use someone else’s key
+        correct: 1
+        why: Personal accounts are traceable and easy to remove.

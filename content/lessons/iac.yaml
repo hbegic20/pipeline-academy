@@ -1,0 +1,232 @@
+id: iac
+track: devops
+kind: ci
+title: Infrastructure as code
+summary: "Terraform: servers defined in files."
+minutes: 8
+xp: 150
+notebook: "Infrastructure lives in Git: fmt → validate → plan → review the plan in the PR → apply from CI. State in a locked remote backend. Read every “destroy” in a plan before applying."
+explain:
+  question: Why review the output of terraform plan before running apply?
+  ideas:
+    - plan shows exactly what will be created, changed or destroyed
+    - A small code change can replace or destroy real resources, like a database
+    - Reviewing it in the pull request lets someone catch that before it happens
+skills:
+  - Describe infrastructure in Terraform files
+  - Read a terraform plan, especially destroy lines
+  - Apply changes through a reviewed pipeline
+  - Keep state in a shared, locked backend
+links:
+  - title: "Terraform docs: Core workflow"
+    url: https://developer.hashicorp.com/terraform/intro/core-workflow
+steps:
+  - type: concept
+    title: Servers as code, reviewed like code
+    body: Clicking resources together in a console is quick until nobody remembers how production was built. With infrastructure as code, files describe what should exist. terraform plan shows the difference between the files and reality, and apply makes it real. Because it’s code, it gets reviews, history and CI like everything else.
+    terms:
+      - term: Terraform
+        meaning: A tool that creates cloud resources from .tf files.
+      - term: Plan
+        meaning: A preview of what will be created, changed or destroyed.
+      - term: Apply
+        meaning: Makes the plan real.
+      - term: State
+        meaning: Terraform’s record of what it manages. Shared and locked.
+  - type: build
+    title: Change infrastructure safely
+    body: You’re adding a cache server. Order the pipeline so nothing changes in production without a reviewed plan.
+    start:
+      - apply
+    goal: The change is checked, planned, reviewed and applied from CI with locked state.
+    target: prod
+    predict: "Before you run it: could this pipeline destroy something by surprise?"
+    intro:
+      - node: laptop
+        title: Open a PR
+        ok: 1
+        t: 0/0
+        log: + resource "aws_elasticache_cluster" "cache" { … }
+        why: A small change to the .tf files.
+    done:
+      title: Applied
+      log: "✓ Apply complete! Resources: 1 added, 0 changed, 0 destroyed."
+      why: What was applied is exactly what was reviewed.
+    blocks:
+      - id: backend
+        name: Use a remote, locked state backend
+        code: terraform { backend "s3" { bucket = "tf-state", use_lockfile = true } }
+        log: ✓ state in tf-state · lock acquired
+        why: Everyone and CI share one state, and two applies can’t run at once.
+        missing: State lives on one laptop; a second person’s apply can overwrite or corrupt it.
+      - id: check
+        name: fmt and validate
+        code: $ terraform fmt -check && terraform validate
+        log: ✓ Success! The configuration is valid.
+        why: Catch typos and broken references before planning.
+      - id: plan
+        name: Run terraform plan
+        code: $ terraform plan -out=tfplan
+        log: "✓ Plan: 1 to add, 0 to change, 0 to destroy."
+        why: The exact list of changes.
+        needs:
+          - id: check
+            log: 'Error: Unsupported argument "node_typ"'
+            why: "Validate first: the plan fails on a typo anyway."
+          - id: backend
+            log: |-
+              ⚠ planned against local state
+              Error: plan wants to create 14 resources that already exist
+            why: Without the shared state, Terraform thinks nothing exists yet.
+      - id: review
+        name: Review the plan in the PR
+        code: "PR comment: Plan: 1 to add, 0 to change, 0 to destroy · approved by Mila"
+        log: ✓ 1 approval on the plan
+        why: A human reads what will happen, especially any destroy lines.
+        needs:
+          - id: plan
+            log: "Error: no plan to review"
+            why: Plan first.
+        missing: Nobody looked at the plan before it changed production.
+      - id: apply
+        name: Apply the saved plan from CI
+        code: $ terraform apply tfplan
+        log: ✓ 1 added
+        why: Applying the saved plan means only reviewed changes happen.
+        needs:
+          - id: plan
+            log: |-
+              ⚠ terraform apply -auto-approve without a plan
+              Error: replaced aws_db_instance.main (forces replacement)
+            why: Apply only a plan you’ve seen.
+          - id: review
+            log: ⚠ applied without review
+            why: Someone should read the plan first.
+  - type: choice
+    label: Ticket
+    title: “I’ll just change it in the console”
+    body: "Ana: “The load balancer needs a longer timeout. It’s one setting, I’ll change it in the console.” Everything else is managed by Terraform."
+    choices:
+      - text: Change it in the console; it’s faster
+        stars: 1
+        feedback: The next terraform apply sees the difference and quietly sets it back. Nobody knows why the timeout keeps resetting.
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Console change
+              ok: 1
+              t: 0:00
+              log: ✓ idle_timeout = 120
+              why: Works today.
+            - node: prod
+              title: Next apply
+              ok: 0
+              t: 2d
+              log: "Error: ~ idle_timeout = 120 -> 60 (reverted by terraform)"
+              why: The code still says 60.
+      - text: Change it in the .tf file and open a pull request with the plan
+        stars: 3
+        feedback: A one-line change, reviewed and recorded, and it stays changed.
+        code: |-
+          resource "aws_lb" "shop" {
+            idle_timeout = 120
+          }
+        run:
+          events:
+            - node: github
+              title: PR
+              ok: 1
+              t: 0:00
+              log: "✓ Plan: 0 to add, 1 to change, 0 to destroy"
+              why: Clear and reviewable.
+            - node: preview
+              title: Applied
+              ok: 1
+              t: 0:10
+              log: ✓ idle_timeout = 120
+              why: And it stays that way.
+      - text: Change it in the console and add it to the code later
+        stars: 2
+        feedback: If “later” happens before the next apply, fine. Usually it doesn’t.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Next apply
+              ok: 2
+              t: 2d
+              log: ⚠ reverted before the code was updated
+              why: Later came too late.
+  - type: choice
+    label: Incident
+    title: The plan wants to destroy the database
+    body: "A teammate renamed a resource for tidiness. CI posted this plan on the pull request:"
+    error: |2-
+        # aws_db_instance.main will be destroyed
+        # aws_db_instance.primary will be created
+      Plan: 1 to add, 0 to change, 1 to destroy.
+    choices:
+      - text: Approve it; it’s only a rename
+        stars: 1
+        feedback: To Terraform, a renamed resource is a different resource. It would delete the production database and create an empty one.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Apply
+              ok: 0
+              t: 0:00
+              log: "Error: aws_db_instance.main: Destroying… all orders gone"
+              why: Read every destroy line.
+      - text: Tell Terraform it’s the same resource with a moved block, and plan again
+        stars: 3
+        feedback: A moved block renames the resource in state. The new plan shows no changes at all.
+        code: |-
+          moved {
+            from = aws_db_instance.main
+            to   = aws_db_instance.primary
+          }
+        run:
+          events:
+            - node: github
+              title: New plan
+              ok: 1
+              t: 0:00
+              log: "✓ Plan: 0 to add, 0 to change, 0 to destroy."
+              why: Renamed in state, nothing touched.
+      - text: Undo the rename
+        stars: 2
+        feedback: Safe, but the tidy name was a reasonable change. A moved block gets you both.
+        run:
+          events:
+            - node: github
+              title: Reverted
+              ok: 2
+              t: 0:00
+              log: ⚠ no changes · rename lost
+              why: Safe, but you lost the improvement.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What does terraform plan do?
+        answers:
+          - Creates resources
+          - Shows what would be created, changed or destroyed
+          - Deletes state
+        correct: 1
+        why: It’s the preview you review.
+      - q: Why keep state in a remote backend with locking?
+        answers:
+          - It’s faster
+          - So everyone shares one state and two applies can’t clash
+          - Terraform requires the cloud
+        correct: 1
+        why: Local state leads to drift and conflicts.
+      - q: A plan says “1 to destroy” for your database after a rename. What now?
+        answers:
+          - Apply it
+          - Use a moved block so Terraform knows it’s the same resource
+          - Delete the state file
+        correct: 1
+        why: moved blocks rename without recreating.

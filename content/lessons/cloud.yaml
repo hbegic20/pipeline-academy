@@ -1,0 +1,245 @@
+id: cloud
+track: devops
+kind: ci
+title: Cloud basics
+summary: Compute, storage, managed DBs, IAM.
+minutes: 8
+xp: 150
+notebook: Use managed services where you can (database, storage). Every service gets an IAM role with least privilege. Databases live in private subnets. Set a budget alert on day one.
+explain:
+  question: Why put the database in a private network and give the app an IAM role instead of an access key?
+  ideas:
+    - A private database can’t be reached from the internet, only from your app
+    - An IAM role gives the app temporary credentials, so there’s no long-lived key to leak
+    - The role only allows what the app needs, which limits damage if something goes wrong
+skills:
+  - Choose between servers, containers and managed services
+  - Give services least-privilege IAM roles
+  - Keep databases off the public internet
+  - Control cloud costs with budgets and alerts
+links:
+  - title: "AWS Well-Architected: Security pillar"
+    url: https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/welcome.html
+steps:
+  - type: concept
+    title: Renting the pieces
+    body: A cloud provider rents you computers, storage, databases and networks by the minute. Managed services, like a hosted Postgres, handle backups and patching for you. IAM decides who and what may use each piece. A good setup is mostly about putting things in the right network and giving everything the smallest permissions it needs.
+    terms:
+      - term: Region
+        meaning: A group of data centres in one area, like eu-central-1.
+      - term: Managed service
+        meaning: "The provider runs it for you: backups, patches, failover."
+      - term: IAM role
+        meaning: A set of permissions a service can use, with temporary credentials.
+      - term: Private subnet
+        meaning: Part of your network with no route in from the internet.
+  - type: build
+    title: Set up the shop in the cloud
+    body: "Order the setup for the shop: an app, a Postgres database and image uploads."
+    start:
+      - app
+      - db
+    goal: The database is private, the app uses a least-privilege role, and spending is watched.
+    target: prod
+    predict: "Before you run it: is this setup safe and affordable?"
+    intro:
+      - node: laptop
+        title: New account
+        ok: 1
+        t: 0/0
+        log: ✓ cloud account created
+        why: An empty account.
+    done:
+      title: Shop running
+      log: ✓ app live · database private · role scoped · budget alert at €200
+      why: Secure by default and no surprise bills.
+    blocks:
+      - id: budget
+        name: Set a budget alert
+        code: "budget: €200/month · alert at 80%"
+        log: ✓ alert to the team at €160
+        why: Mistakes in the cloud cost money quietly. Find out early.
+        missing: A misconfigured service could run up a large bill before anyone notices.
+      - id: network
+        name: Create a network with private subnets
+        code: "vpc: public subnet (load balancer), private subnets (app, db)"
+        log: ✓ VPC with 2 public, 2 private subnets
+        why: Only the load balancer faces the internet.
+      - id: db
+        name: Create a managed Postgres in the private subnet
+        code: postgres 17 · private subnet · backups 7 days · encrypted
+        log: ✓ shop-db reachable only inside the VPC
+        why: Managed backups and patching; no public address.
+        needs:
+          - id: network
+            log: |-
+              ⚠ no VPC yet: created with a public IP
+              Error: shop-db reachable from the internet on 5432
+            why: Create the private network first.
+      - id: role
+        name: Create a role for the app
+        code: "role shop-app: s3:PutObject on shop-uploads/*, read db secret"
+        log: ✓ role shop-app with 2 permissions
+        why: The app gets temporary credentials for exactly what it does.
+        missing: The app would need a long-lived access key, stored somewhere it can leak.
+      - id: app
+        name: Run the app with that role
+        code: service shop-app · private subnet · role shop-app
+        log: ✓ app connected to shop-db · uploads working
+        why: No keys in the code or config.
+        needs:
+          - id: db
+            log: "Error: getaddrinfo ENOTFOUND shop-db"
+            why: The app needs its database first.
+          - id: role
+            log: |-
+              ⚠ no role: used an admin access key in env vars
+              Error: key can delete every resource in the account
+            why: Give the app its own narrow role.
+  - type: choice
+    label: Ticket
+    title: Where should the database run?
+    body: "Mila: “We need Postgres for the shop. Should we install it on a server ourselves?”"
+    choices:
+      - text: Install Postgres on a virtual machine and manage it ourselves
+        stars: 2
+        feedback: It works and can be cheaper, but now you own backups, upgrades, failover and security patches. For a small team that’s a lot of work and risk.
+        stats:
+          - label: Effort
+            value: ongoing ops work
+            score: 30
+          - label: Reliability
+            value: depends on you
+            score: 45
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Six months later
+              ok: 2
+              t: 6mo
+              log: "⚠ Postgres 3 minor versions behind · last backup test: never"
+              why: Ops work piles up.
+      - text: Use the provider’s managed Postgres in a private subnet with automatic backups
+        stars: 3
+        feedback: Backups, patches and failover are handled for you, and the database isn’t reachable from the internet.
+        stats:
+          - label: Effort
+            value: low
+            score: 85
+          - label: Reliability
+            value: high
+            score: 90
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Created
+              ok: 1
+              t: 0:00
+              log: ✓ managed postgres · multi-AZ · daily backups
+              why: Running in minutes.
+            - node: prod
+              title: Connected
+              ok: 1
+              t: 0:05
+              log: ✓ app → db over the private network
+              why: Safe and simple.
+      - text: Run Postgres in a container next to the app on the same server
+        stars: 1
+        feedback: When that server is replaced or its disk fails, the data goes with it.
+        stats:
+          - label: Effort
+            value: low at first
+            score: 60
+          - label: Reliability
+            value: data at risk
+            score: 10
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Server replaced
+              ok: 0
+              t: 0:00
+              log: "Error: database container recreated · all orders gone"
+              why: Data on a disposable server is disposable.
+  - type: choice
+    label: Incident
+    title: The €4,000 surprise
+    body: The monthly bill is €4,000 instead of €150. Most of it is compute in a region nobody uses.
+    error: |-
+      Cost explorer: EC2 · ap-southeast-1 · 48× g5.xlarge · started 3 days ago
+      IAM: created by access key AKIA…J7Q (belongs to the old CI user)
+    choices:
+      - text: Pay it and move on
+        stars: 1
+        feedback: Someone is using a leaked key to run machines on your account, probably mining crypto. It will keep happening.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Next week
+              ok: 0
+              t: 7d
+              log: "Error: 96 instances now · bill climbing"
+              why: The key still works.
+      - text: Disable the leaked key, stop the instances, check what else it did, then add budget alerts and replace keys with roles
+        stars: 3
+        feedback: Cut off the attacker first, clean up, find out the full damage, then make sure the next leak is impossible or caught in hours.
+        code: |-
+          1. Deactivate access key AKIA…J7Q
+          2. Terminate instances in ap-southeast-1
+          3. Review CloudTrail for everything that key did
+          4. Budget alerts · deny unused regions · CI uses OIDC roles
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Key disabled
+              ok: 1
+              t: 0:00
+              log: ✓ key deactivated · 48 instances terminated
+              why: Attacker cut off.
+            - node: prod
+              title: Contained
+              ok: 1
+              t: 1:00
+              log: ✓ unused regions blocked · alerts at €160
+              why: Won’t happen silently again.
+      - text: Terminate the instances
+        stars: 2
+        feedback: The machines are gone, but the key still works, and the attacker can start them again tonight.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: That night
+              ok: 0
+              t: 12h
+              log: "Error: 48 new instances started with the same key"
+              why: The cause wasn’t fixed.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Why use a managed database?
+        answers:
+          - It’s always cheaper
+          - The provider handles backups, patching and failover
+          - It’s faster to query
+        correct: 1
+        why: You trade some control for much less operational work.
+      - q: Where should the database live?
+        answers:
+          - In a public subnet with a strong password
+          - In a private subnet reachable only from your app
+          - On a developer laptop
+        correct: 1
+        why: If the internet can’t reach it, it can’t be attacked from there.
+      - q: What should you set up on day one of a cloud account?
+        answers:
+          - A logo
+          - Budget alerts
+          - Ten regions
+        correct: 1
+        why: Mistakes and leaks show up as cost first.

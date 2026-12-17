@@ -1,0 +1,230 @@
+id: networking
+track: devops
+kind: ci
+title: Networking basics
+summary: DNS, HTTP, ports, TLS.
+minutes: 8
+xp: 150
+notebook: "A request: DNS name → IP, TCP connect to a port (443), TLS handshake checks the certificate, then HTTP. Debug in that order: dig → nc/curl -v → openssl s_client → the HTTP status."
+explain:
+  question: What happens, in order, before your browser gets the first byte of a page over HTTPS?
+  ideas:
+    - DNS turns the domain name into an IP address
+    - The browser opens a TCP connection to port 443 on that IP
+    - A TLS handshake checks the certificate and sets up encryption before the HTTP request is sent
+skills:
+  - Follow a request from domain name to HTTP response
+  - Debug DNS, ports and TLS one layer at a time
+  - Read common HTTP status codes
+  - Fix an expired or mismatched certificate
+links:
+  - title: "MDN: An overview of HTTP"
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+steps:
+  - type: concept
+    title: What happens when you type a URL
+    body: Before any HTML arrives, a request passes several gates. DNS finds the server’s address. TCP opens a connection to a port. TLS proves the server is who it claims to be and encrypts the traffic. Only then is the HTTP request sent. When something breaks, check the gates in this order.
+    terms:
+      - term: DNS
+        meaning: The phone book that turns shop.example.com into an IP address.
+      - term: Port
+        meaning: "A numbered door on a server: 443 for HTTPS, 5432 for Postgres."
+      - term: TLS
+        meaning: Encryption plus a certificate that proves the server’s identity.
+      - term: Status code
+        meaning: "The HTTP result: 200 OK, 404 not found, 502 bad gateway…"
+  - type: build
+    title: Get a request through
+    body: Order the gates a request to https://shop.example.com passes on its way.
+    start:
+      - http
+      - tcp
+      - dns
+    goal: The request resolves, connects, is encrypted and gets a 200.
+    predict: "Before you run it: will the page load?"
+    intro:
+      - node: laptop
+        title: Open the shop
+        ok: 1
+        t: 0/0
+        log: $ curl https://shop.example.com
+        why: You request the homepage.
+    done:
+      title: Page loaded
+      log: ✓ HTTP/2 200 · 38 KB in 180 ms
+      why: Every gate passed in the right order.
+    blocks:
+      - id: dns
+        name: Look up the name (DNS)
+        code: $ dig +short shop.example.com
+        log: ✓ 203.0.113.10
+        why: The resolver returns the server’s IP address.
+      - id: tcp
+        name: Connect to port 443 (TCP)
+        code: $ nc -vz 203.0.113.10 443
+        log: ✓ Connection to 203.0.113.10 port 443 succeeded
+        why: A connection is open to the HTTPS port.
+        needs:
+          - id: dns
+            log: "curl: (6) Could not resolve host: shop.example.com"
+            why: You need an IP address before you can connect.
+      - id: tls
+        name: Check the certificate (TLS)
+        code: $ openssl s_client -connect shop.example.com:443
+        log: ✓ CN=shop.example.com · valid until 2027-03-01
+        why: The certificate matches the name and hasn’t expired, so the traffic is encrypted.
+        needs:
+          - id: tcp
+            log: "Error: no connection to run a handshake on"
+            why: TLS runs over an open TCP connection.
+        missing: "Plain HTTP: anyone on the network can read or change the traffic."
+      - id: http
+        name: Send the HTTP request
+        code: |-
+          GET / HTTP/2
+          Host: shop.example.com
+        log: ✓ HTTP/2 200
+        why: The server answers with the page.
+        needs:
+          - id: tcp
+            log: "curl: (7) Failed to connect"
+            why: There is no connection to send the request over.
+          - id: tls
+            log: |-
+              ⚠ sent over plain HTTP
+              Error: 301 → https:// (redirected)
+            why: The server only accepts HTTPS.
+  - type: choice
+    label: Ticket
+    title: “The site is down for some people”
+    body: "Support: “Some customers can’t reach the shop since this morning, others can.” You moved the site to a new server yesterday and updated the DNS record."
+    error: |-
+      $ dig +short shop.example.com @8.8.8.8
+      198.51.100.7   (new server)
+      $ dig +short shop.example.com @isp-resolver
+      203.0.113.10   (old server, switched off)
+    choices:
+      - text: Restart the new server
+        stars: 1
+        feedback: The new server is fine. Some resolvers still hand out the old address, so those users never reach it.
+        run:
+          events:
+            - node: github
+              title: Restart
+              ok: 1
+              t: 0:00
+              log: ✓ new server restarted
+              why: It was already healthy.
+            - node: preview
+              title: Some users
+              ok: 0
+              t: 0:05
+              log: "Error: curl: (7) Failed to connect to 203.0.113.10"
+              why: Their resolver still has the old IP cached.
+      - text: Keep the old server answering (or redirecting) until the old record’s TTL has expired everywhere, and lower the TTL before future moves
+        stars: 3
+        feedback: DNS answers are cached for the record’s TTL. Keep both working during the change, and lower the TTL a day ahead next time.
+        code: "shop.example.com.  300  IN  A  198.51.100.7   # TTL 5 minutes, lowered before the move"
+        run:
+          events:
+            - node: github
+              title: Old server back
+              ok: 1
+              t: 0:00
+              log: ✓ 203.0.113.10 proxies to the new server
+              why: Both addresses work.
+            - node: preview
+              title: Everyone
+              ok: 1
+              t: 0:10
+              log: ✓ all users reach the shop
+              why: Cached answers expire over time.
+      - text: Tell users to clear their browser cache
+        stars: 2
+        feedback: Sometimes it helps, but most of the caching happens in their ISP’s resolver, which they can’t clear.
+        run:
+          events:
+            - node: preview
+              title: Some users
+              ok: 2
+              t: 0:30
+              log: ⚠ still failing for customers of one ISP
+              why: Their ISP’s resolver cache isn’t in the browser.
+  - type: choice
+    label: Incident
+    title: “Your connection is not private”
+    body: Every visitor gets a full-page browser warning and checkout traffic drops to zero.
+    error: |-
+      NET::ERR_CERT_DATE_INVALID
+      Certificate for shop.example.com expired on 17 Dec 2026, 00:00 UTC
+    choices:
+      - text: Tell customers to click “Proceed anyway”
+        stars: 1
+        feedback: You’d be teaching customers to ignore the one warning that protects them, and most won’t do it anyway.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Checkout
+              ok: 0
+              t: 1:00
+              log: "Error: 94% of visitors leave at the warning"
+              why: Nobody trusts a warning page.
+      - text: Renew the certificate now, then set up automatic renewal and an expiry alert
+        stars: 3
+        feedback: Renew to fix the outage, then automate so it never depends on someone remembering again.
+        code: |-
+          $ certbot renew --force-renewal
+          # cron / managed certificates: renew 30 days before expiry
+          # alert: certificate expires in < 14 days
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Renewed
+              ok: 1
+              t: 0:00
+              log: ✓ new certificate valid until 2027-03-17
+              why: The site is trusted again.
+            - node: prod
+              title: Checkout
+              ok: 1
+              t: 0:05
+              log: ✓ HTTPS valid · orders recovering
+              why: Automatic renewal prevents a repeat.
+      - text: Switch the site to plain HTTP until it’s fixed
+        stars: 1
+        feedback: Browsers mark HTTP pages as not secure and many block forms on them. Customer passwords and payments would travel unencrypted.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Login form
+              ok: 0
+              t: 0:05
+              log: "Error: “Not secure” · payment provider refuses HTTP"
+              why: Worse than the warning.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Which comes first when you open a site?
+        answers:
+          - The TLS handshake
+          - The DNS lookup
+          - The HTTP request
+        correct: 1
+        why: You need the IP address before anything else.
+      - q: Some users reach the old server after a DNS change. Why?
+        answers:
+          - The new server is down
+          - Resolvers cache the old answer until its TTL expires
+          - TLS is broken
+        correct: 1
+        why: DNS answers are cached for the record’s TTL.
+      - q: What does a TLS certificate prove?
+        answers:
+          - That the site is fast
+          - That the server really owns the domain, so traffic can be encrypted to it
+          - That the site has no bugs
+        correct: 1
+        why: It ties the domain to the server’s key.
