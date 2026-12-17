@@ -6,6 +6,12 @@ summary: Answer from your own documents, with sources.
 minutes: 9
 xp: 150
 notebook: "Index: chunk → embed → store. Ask: embed the question → retrieve the closest chunks → send them with the question → answer with sources. Chunk by meaning (headings), keep the section title, overlap a little."
+explain:
+  question: "How does RAG let a model answer from your own documents?"
+  ideas:
+    - "Documents are split into chunks and stored as embeddings"
+    - "The question is embedded and the closest chunks are retrieved"
+    - "The model answers from those chunks, with sources people can check"
 skills:
   - Explain the indexing and question flows of RAG
   - Order a RAG pipeline correctly

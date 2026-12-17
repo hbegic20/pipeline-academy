@@ -6,6 +6,12 @@ summary: Give a support bot real data, safely.
 minutes: 10
 xp: 150
 notebook: "tools/list → offer tools to Claude → tool_use → tools/call → tool_result → answer. Narrow tools, confirm side effects, return only what the answer needs."
+explain:
+  question: "In your own words: what happens between Claude asking for a tool and the customer getting an answer?"
+  ideas:
+    - "Claude only requests the tool (tool_use); it can’t run it"
+    - "Your app runs the tool through the MCP client and server"
+    - "The result goes back to Claude as a tool_result in a new request with the whole conversation"
 skills:
   - Explain what your app sends to an LLM and what comes back
   - Follow a tool-use loop from tool_use to tool_result

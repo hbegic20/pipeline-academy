@@ -78,6 +78,7 @@ export const Lesson = z.object({
   kind: z.enum(KINDS).default("ci"),
   skills: z.array(z.string()),
   notebook: z.string().optional(),
+  explain: z.object({ question: z.string(), ideas: z.array(z.string()).min(2).max(5) }).optional(),
   links: z.array(z.object({ title: z.string(), url: z.url() })).default([]),
   steps: z.array(Step).length(5),
 });

@@ -6,6 +6,12 @@ summary: Package the app with its environment.
 minutes: 9
 xp: 150
 notebook: "COPY package*.json → RUN npm ci → COPY . . → build, so code changes keep the install cached. Multi-stage builds keep images small. In a container, localhost is the container itself: reach others by service name."
+explain:
+  question: "Why should COPY package*.json and RUN npm ci come before COPY . . in a Dockerfile?"
+  ideas:
+    - "Docker rebuilds every layer after the first one whose input changed"
+    - "Source code changes often, dependencies rarely"
+    - "So the slow install stays cached when only code changes"
 skills:
   - Explain the difference between an image and a container
   - Order a Dockerfile so rebuilds reuse the cache

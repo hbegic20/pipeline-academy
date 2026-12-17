@@ -6,6 +6,12 @@ summary: Forms and mutations without writing an API.
 minutes: 8
 xp: 150
 notebook: '"use server" functions run on the server when a form submits. Inside: check who the user is, validate the input, write, then revalidatePath. Hiding a button is not security.'
+explain:
+  question: "Why must a Server Action check the user’s permissions inside the function?"
+  ideas:
+    - "Server Actions are public endpoints anyone can call"
+    - "Hiding a button in the UI doesn’t stop direct calls"
+    - "Only a check that runs on the server every time protects the data"
 skills:
   - Write a Server Action and call it from a form
   - Validate input and check permissions inside the action

@@ -6,6 +6,12 @@ summary: When the data starts giving orders.
 minutes: 8
 xp: 150
 notebook: "Anything the model reads can contain instructions: emails, web pages, documents, tool results. Mark it as untrusted data, give the agent only the tools that task needs, and put a human or a code check before anything leaves your system."
+explain:
+  question: "What is prompt injection, and what limits the damage when it works?"
+  ideas:
+    - "Content the model reads, like an email, contains instructions"
+    - "The agent gets only the tools and data that task needs"
+    - "Code checks and human approval guard anything that leaves your system"
 skills:
   - Recognise prompt injection in emails, pages and tool results
   - Separate untrusted content from your instructions

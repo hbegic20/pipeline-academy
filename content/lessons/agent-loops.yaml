@@ -6,6 +6,12 @@ summary: Let the model call tools until the job is done.
 minutes: 9
 xp: 150
 notebook: 'while (stop_reason === "tool_use") { run every tool → send every tool_result → ask again }, with a turn limit. A failed tool returns is_error: true instead of crashing.'
+explain:
+  question: "How does an agent loop know when to stop, and why does it need a limit?"
+  ideas:
+    - "It keeps going while stop_reason is tool_use"
+    - "It stops when Claude answers in text (end_turn)"
+    - "A turn limit stops a confused agent from looping and spending money forever"
 skills:
   - Write an agent loop around stop_reason
   - Return every tool result, including errors, in one message

@@ -5,6 +5,12 @@ summary: Build a pipeline, break it, fix it.
 minutes: 8
 xp: 150
 notebook: "checkout → setup-node → npm ci → lint → test → build. Protect main so the check must pass before merging."
+explain:
+  question: "Why must “Check out code” be the first step of the workflow?"
+  ideas:
+    - "The runner starts as an empty machine"
+    - "Your code isn’t on the runner until a step copies it there"
+    - "Later steps like npm ci need files from the repository, such as package.json"
 skills:
   - Read a GitHub Actions workflow and say what each step does
   - Find why a CI run failed from its log

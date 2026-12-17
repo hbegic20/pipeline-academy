@@ -6,6 +6,12 @@ summary: Reuse answers to similar questions.
 minutes: 7
 xp: 150
 notebook: "Same meaning → cached answer, no LLM call. Each cached answer remembers its source documents: drop it when they change, with a TTL as a safety net. Never share a cache for personal or live data."
+explain:
+  question: "How does a semantic cache save money, and how do you keep its answers fresh?"
+  ideas:
+    - "It matches new questions to saved ones by meaning"
+    - "A hit returns the saved answer without an LLM call"
+    - "Cached answers are dropped when their source documents change, with a TTL as backup"
 skills:
   - Explain how a semantic cache matches questions by meaning
   - Estimate savings from a cache hit rate

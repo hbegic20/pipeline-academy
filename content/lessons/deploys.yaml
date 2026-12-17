@@ -6,6 +6,12 @@ summary: Ship to a few users first, and undo in one step.
 minutes: 8
 xp: 150
 notebook: "Canary: v2 to 5%, watch errors and latency, then 100%. Keep v1 running so rollback is one switch. Roll back first, debug second."
+explain:
+  question: "Why does a canary release make deploys safer?"
+  ideas:
+    - "Only a small share of users gets the new version first"
+    - "Error rates are compared before everyone gets it"
+    - "The old version stays ready, so rolling back is one switch"
 skills:
   - Compare rolling, blue-green and canary deploys
   - Order a canary release with a metrics check

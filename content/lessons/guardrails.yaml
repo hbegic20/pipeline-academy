@@ -6,6 +6,12 @@ summary: Limits the model can’t talk its way around.
 minutes: 8
 xp: 150
 notebook: "Guardrails live in code, not in the prompt: validate input, check ownership, cap amounts, ask a human for big or irreversible actions, make actions idempotent, log everything."
+explain:
+  question: "Why do guardrails belong in tool code rather than in the system prompt?"
+  ideas:
+    - "A prompt is a request that can be argued with or misread"
+    - "Code checks run every time, whatever the model was told"
+    - "Risky or irreversible actions should also need a human or customer confirmation"
 skills:
   - Put limits in tool code instead of the system prompt
   - Require human approval for risky actions

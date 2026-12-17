@@ -6,6 +6,12 @@ summary: What runs where, and when to use “use client”.
 minutes: 8
 xp: 150
 notebook: '"use client" only where you need state or clicks. Data fetching and secrets stay in Server Components. Push the client boundary as far down the tree as you can.'
+explain:
+  question: "When does a component need \"use client\", and what does it cost?"
+  ideas:
+    - "When it needs state, effects or event handlers like onClick"
+    - "Its JavaScript is sent to the browser, making the bundle bigger"
+    - "Everything else, including data fetching and secrets, should stay in Server Components"
 skills:
   - Say which components must be Client Components and why
   - Keep secrets and database access in server code

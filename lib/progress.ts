@@ -6,7 +6,7 @@ import { persist } from "zustand/middleware";
 
 export type Experience = "new" | "junior" | "mid" | "senior";
 export type Card = { id: string; lessonId: string; q: string; answers: string[]; correct: number; why: string; due: string; stage: number; misses: number };
-export type Note = { lessonId: string; title: string; text: string; at: string };
+export type Note = { lessonId: string; title: string; text: string; at: string; mine?: string };
 export type QuizResult = { q: string; answers: string[]; correct: number; why: string; right: boolean };
 export type Mastery = "New" | "Learning" | "Solid" | "Mastered";
 
@@ -41,6 +41,7 @@ type State = Profile & {
   setCurrent: (lessonId: string, step: number) => void;
   completeLesson: (o: { lessonId: string; title: string; xp: number; stars: number; note: string; quiz: QuizResult[] }) => number;
   answerCard: (id: string, right: boolean) => void;
+  saveExplanation: (lessonId: string, text: string, xp: number) => void;
   reset: () => void;
 };
 
@@ -93,6 +94,10 @@ export const useProgress = create<State>()(
             return { ...c, stage, due: addDays(day, STAGES[stage]) };
           }),
         });
+      },
+      saveExplanation: (lessonId, text, xp) => {
+        const s = get();
+        set({ xp: s.xp + xp, notes: s.notes.map((n) => (n.lessonId === lessonId ? { ...n, mine: text } : n)) });
       },
       reset: () => set(initial),
     }),

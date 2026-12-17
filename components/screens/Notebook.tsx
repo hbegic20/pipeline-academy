@@ -15,6 +15,7 @@ export default function Notebook() {
             <Link key={n.lessonId} href={`/learn/${n.lessonId}`} className={`block ${card}`}>
               <div className="flex items-baseline justify-between gap-3"><span className="font-semibold">{n.title}</span><span className="text-xs text-mute">{new Date(`${n.at}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span></div>
               <p className="mt-1 font-mono text-[13px] leading-relaxed text-soft">{n.text}</p>
+              {n.mine && <p className="mt-2 border-l-2 border-sky pl-2 text-sm text-soft"><span className="text-xs font-semibold text-sky">In your words</span><br />{n.mine}</p>}
             </Link>
           ))}
         </div>

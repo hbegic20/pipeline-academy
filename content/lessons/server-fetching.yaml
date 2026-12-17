@@ -6,6 +6,12 @@ summary: async components, no waterfalls, no leaks.
 minutes: 8
 xp: 150
 notebook: "Server Components can be async: await the database directly. Start independent queries together with Promise.all. Keep database code in a server-only module and pass data down as props."
+explain:
+  question: "Why is Promise.all faster than three awaits in a row?"
+  ideas:
+    - "Independent queries don’t need to wait for each other"
+    - "Promise.all starts them all at once"
+    - "The page then waits only for the slowest query, not the sum"
 skills:
   - Fetch data in an async Server Component
   - Spot a request waterfall and run queries in parallel

@@ -8,6 +8,7 @@ import { demoOf, simFor, type Simulator } from "@/lib/simulators";
 import { useProgress, type QuizResult } from "@/lib/progress";
 import Timeline from "./Timeline";
 import { Bars, CacheExplore, RenderExplore } from "./Explore";
+import ExplainBack from "./ExplainBack";
 
 const loading = () => <div className="grid h-full place-items-center text-sm text-mute">Loading 3D…</div>;
 const SCENES = {
@@ -240,6 +241,7 @@ function QuizStep({ step, lesson, nextLesson, firstPicks, addXp }: Ctx & { step:
   const [answer, setAnswer] = useState<number | null>(null);
   const [results, setResults] = useState<QuizResult[]>([]);
   const [gained, setGained] = useState<number | null>(null);
+  const [explained, setExplained] = useState(!lesson.explain);
   const finished = qi >= step.questions.length;
   const stars = Math.min(3, 1 + Object.values(firstPicks).filter((x) => x === 3).length);
 
@@ -247,6 +249,8 @@ function QuizStep({ step, lesson, nextLesson, firstPicks, addXp }: Ctx & { step:
     if (!finished || gained !== null) return;
     setGained(completeLesson({ lessonId: lesson.id, title: lesson.title, xp: lesson.xp, stars, note: lesson.notebook ?? lesson.skills.join(" · "), quiz: results }));
   }, [finished, gained, completeLesson, lesson, stars, results]);
+
+  if (finished && !explained) return <ExplainBack lesson={lesson} onDone={() => setExplained(true)} />;
 
   if (finished) {
     const score = results.filter((r) => r.right).length;
