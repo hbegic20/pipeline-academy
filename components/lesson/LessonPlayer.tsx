@@ -7,7 +7,6 @@ import type { Lesson, RunEvent, Step } from "@/lib/types";
 import { SIMS, type Simulator } from "@/lib/simulators";
 import Timeline from "./Timeline";
 
-// WebGL only runs in the browser.
 const loading = () => <div className="grid h-full place-items-center text-sm text-mute">Loading 3D…</div>;
 const SCENES = {
   ci: dynamic(() => import("@/components/scene/PipelineScene"), { ssr: false, loading }),

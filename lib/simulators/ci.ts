@@ -1,6 +1,5 @@
 import type { RunEvent } from "../types";
 
-/** The workflow steps a player can add, with the YAML each one writes. */
 export const CI_STEPS = {
   checkout: { name: "Check out code", yaml: "- uses: actions/checkout@v4" },
   node: { name: "Set up Node 22", yaml: "- uses: actions/setup-node@v4\n  with:\n    node-version: 22" },
@@ -19,10 +18,6 @@ export function workflowYaml(steps: CiStep[]): string {
 
 const TIMES = ["0:05", "0:14", "0:32", "0:41", "0:58", "1:20"];
 
-/**
- * The rules engine for the CI lesson. The outcome is decided here, never by AI:
- * a runner starts empty, tools come from node_modules, Next.js 16 needs Node >= 20.9.
- */
 export function simulateCi(steps: CiStep[], opts: { missingEnv?: boolean; hasSecret?: boolean } = {}): RunEvent[] {
   const ev: RunEvent[] = [
     { node: "laptop", title: "git push", ok: 1, t: "0:00", log: "$ git push origin feature/cart\nTo github.com:acme/shop.git", why: "Your commits leave your laptop. Because this branch has an open pull request, GitHub starts the CI workflow." },

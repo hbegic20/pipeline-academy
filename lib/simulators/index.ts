@@ -2,13 +2,12 @@ import type { RunEvent } from "../types";
 import { ALL_CI_STEPS, CI_STEPS, simulateCi, workflowYaml, type CiStep } from "./ci";
 import { AGENT_STEPS, ALL_AGENT_STEPS, agentCode, simulateAgent, type AgentStep } from "./agent";
 
-/** What the build step needs from a lesson's rules engine. */
 export type Simulator = {
   steps: Record<string, { name: string }>;
-  all: string[];                          // every step, in an order that passes
-  preview: (steps: string[]) => string;   // the code or config the player's steps produce
+  all: string[];
+  preview: (steps: string[]) => string;
   run: (steps: string[]) => RunEvent[];
-  predict: string;                        // the question asked before a run
+  predict: string;
   retry: string;
 };
 

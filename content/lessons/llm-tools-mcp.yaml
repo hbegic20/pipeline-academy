@@ -1,5 +1,3 @@
-# Uses the agent scene and rules engine (lib/simulators/agent.ts).
-# Nodes: user, app, model, mcp, db.
 id: llm-tools-mcp
 track: ai
 kind: agent

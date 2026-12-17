@@ -2,7 +2,6 @@
 
 import type { RunEvent } from "@/lib/types";
 
-/** “Replay and explain”: every event of a run, and the real log, reason and line for the selected one. */
 export default function Timeline({ events, shown, selected, onSelect }: { events: RunEvent[]; shown: number; selected: number | null; onSelect: (i: number) => void }) {
   if (!shown) return null;
   const e = selected !== null && selected < shown ? events[selected] : null;

@@ -6,7 +6,6 @@ import { Lesson } from "./types";
 
 const DIR = path.join(process.cwd(), "content", "lessons");
 
-/** Reads and validates one lesson file. Invalid content fails loudly at build time. */
 export async function getLesson(id: string): Promise<Lesson | null> {
   try {
     const raw = await readFile(path.join(DIR, `${id}.yaml`), "utf8");

@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { listLessons } from "@/lib/lessons";
 
-// The tracks; lessons with a file in content/lessons are playable, the rest are planned.
 const TRACKS = [
   {
     name: "DevOps for developers",

@@ -6,16 +6,15 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { RunEvent } from "@/lib/types";
 
-/** Colours carry meaning (see the design system): sky request, gold reused/shipped, ok passed, bad failed. */
 export const C = { sky: "#7cc4ff", gold: "#ffd36b", ok: "#5fd3a3", bad: "#ff5a3c", plinth: "#24384a", metal: "#3a5064", dark: "#1b1f24", floor: "#1a2a38", idle: "#6b7f91", ink: "#eef3f7" };
 
 export type SceneRun = { key: number; events: RunEvent[] };
 export type SceneProps = {
-  gates: string[];                  // labels of the workflow steps, one gate each
+  gates: string[];
   target?: "preview" | "prod";
-  bypassGates?: boolean;            // draw a pipe straight from the repo to the target
-  run: SceneRun | null;             // events to play; a new key replays
-  onEvent: (index: number) => void; // called as the commit reaches each event
+  bypassGates?: boolean;
+  run: SceneRun | null;
+  onEvent: (index: number) => void;
   onDone: () => void;
 };
 
@@ -132,7 +131,6 @@ export function Pipe({ from, to }: { from: THREE.Vector3; to: THREE.Vector3 }) {
   );
 }
 
-/** Keeps the whole pipeline in view on any screen shape (narrow phones need the camera further back). */
 function CameraFit() {
   const { camera, size } = useThree();
   useEffect(() => {
@@ -145,7 +143,6 @@ function CameraFit() {
   return null;
 }
 
-/** Moves the commit cube from event to event and reports each arrival. */
 export function Commit({ run, pos, onEvent, onDone }: { run: SceneRun | null; pos: Record<string, THREE.Vector3>; onEvent: (i: number) => void; onDone: () => void }) {
   const mesh = useRef<THREE.Mesh>(null);
   const st = useRef({ i: -1, t: 0, wait: 0, from: new THREE.Vector3(), done: true });
@@ -185,7 +182,6 @@ export function Commit({ run, pos, onEvent, onDone }: { run: SceneRun | null; po
   );
 }
 
-/** The round floor, lights and camera every scene shares. */
 export function Stage({ children }: { children: React.ReactNode }) {
   return (
     <Canvas shadows camera={{ position: [2, 11, 17], fov: 42 }} dpr={[1, 2]}>

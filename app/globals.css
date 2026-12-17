@@ -1,8 +1,5 @@
 @import "tailwindcss";
 
-/* Tokens from the AI Architecture Quest design system. Colour = meaning:
-   sky = request / server side, gold = cached or shipped to the browser,
-   accent = the one thing to look at, ok = passed, bad = failed. */
 @theme {
   --color-bg: #0e1620;
   --color-surface: #17222d;

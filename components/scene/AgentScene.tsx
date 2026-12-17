@@ -8,7 +8,6 @@ import { C, Commit, Label, Pipe, Plinth, Stage, type SceneProps } from "./Pipeli
 
 type Status = "idle" | "ok" | "warn" | "bad";
 
-// The tool-use loop: the customer talks to your app; your app talks to Claude and, through MCP, to your data.
 const NODES = {
   user: new THREE.Vector3(-9, 0.6, 0),
   app: new THREE.Vector3(-4, 0.6, 0),
@@ -56,7 +55,6 @@ function App() {
   );
 }
 
-/** The LLM: a slowly turning core of many faces, one token at a time. */
 function Model() {
   const ref = useRef<THREE.Group>(null);
   useFrame((_, dt) => { if (ref.current) ref.current.rotation.y += dt * 0.35; });
@@ -71,7 +69,6 @@ function Model() {
   );
 }
 
-/** The MCP server: one box, one socket per tool it exposes. */
 function McpServer() {
   return (
     <group>

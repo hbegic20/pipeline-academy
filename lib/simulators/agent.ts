@@ -1,10 +1,9 @@
 import type { RunEvent } from "../types";
 
-/** The pieces of the support bot a player can add, with the TypeScript each one writes. */
 export const AGENT_STEPS = {
   connect: { name: "Connect to the MCP server", code: 'const mcp = new Client({ name: "shop-bot", version: "1.0.0" });\nawait mcp.connect(new StdioClientTransport({ command: "node", args: ["orders-server.js"] }));' },
   list: { name: "List the server’s tools", code: "const { tools } = await mcp.listTools();" },
-  ask: { name: "Ask Claude", code: "" }, // depends on whether tools were listed, see askCode
+  ask: { name: "Ask Claude", code: "" },
   call: { name: "Run the tool through MCP", code: 'const use = res.content.find((b) => b.type === "tool_use");\nconst out = await mcp.callTool({ name: use.name, arguments: use.input });' },
   reply: { name: "Send the tool result back", code: 'messages.push(\n  { role: "assistant", content: res.content },\n  { role: "user", content: [{ type: "tool_result", tool_use_id: use.id, content: out.content }] },\n);\nres = await claude.messages.create({ ...request, messages });' },
   show: { name: "Show the answer", code: 'chat.reply(res.content.find((b) => b.type === "text")?.text);' },
@@ -31,11 +30,6 @@ const ANSWER = "Your order #1042 has shipped with DHL and should arrive on Thurs
 const SORRY = "I’m sorry, I don’t have access to order information. Please check your confirmation email.";
 const DURATION: Record<AgentStep, number> = { connect: 0.1, list: 0.1, ask: 1.6, call: 0.2, reply: 1.4, show: 0.1 };
 
-/**
- * The rules engine for the LLM + MCP lesson. The outcome is decided here, never by AI:
- * the model only sees tools it is offered, your app runs the tools, every tool_use needs a tool_result,
- * and the API is stateless, so the conversation is sent again in full.
- */
 export function simulateAgent(steps: AgentStep[]): RunEvent[] {
   let clock = 0;
   const t = () => `${clock.toFixed(1)}s`;

@@ -1,14 +1,13 @@
 import { z } from "zod";
 
-/** One thing that happened during a run, shown in the timeline and in 3D. */
 export const RunEvent = z.object({
-  node: z.string(),              // scene object it happened at: laptop, github, g0..gN, preview, prod (ci); user, app, model, mcp, db (agent)
+  node: z.string(),
   title: z.string(),
-  ok: z.union([z.literal(0), z.literal(1), z.literal(2)]), // 0 failed, 1 passed, 2 warning
-  t: z.string(),                 // timestamp shown in the timeline
-  log: z.string(),               // the real log line(s)
-  why: z.string(),               // the explanation
-  code: z.string().optional(),   // the line of code / YAML that caused it
+  ok: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  t: z.string(),
+  log: z.string(),
+  why: z.string(),
+  code: z.string().optional(),
 });
 export type RunEvent = z.infer<typeof RunEvent>;
 
@@ -17,7 +16,6 @@ const Choice = z.object({
   stars: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   feedback: z.string(),
   code: z.string().optional(),
-  /** Scripted run for this choice: the scene plays these events in order. */
   run: z.object({
     target: z.enum(["preview", "prod"]).default("preview"),
     bypassGates: z.boolean().default(false),
@@ -48,9 +46,9 @@ export const Lesson = z.object({
   summary: z.string(),
   minutes: z.number(),
   xp: z.number(),
-  kind: z.enum(["ci", "agent"]).default("ci"), // picks the 3D scene and the rules engine
+  kind: z.enum(["ci", "agent"]).default("ci"),
   skills: z.array(z.string()),
-  links: z.array(z.object({ title: z.string(), url: z.url() })).default([]), // "go deeper" after the lesson
+  links: z.array(z.object({ title: z.string(), url: z.url() })).default([]),
   steps: z.array(Step).length(5),
 });
 export type Lesson = z.infer<typeof Lesson>;
