@@ -51,12 +51,14 @@ lib/
   simulators/docker.ts      Docker layer cache rules: rebuild from the first changed layer
   simulators/render.ts      Server/Client Components: JS bundle size, what breaks, where data is fetched
   simulators/cache.ts       cache hit rate → cost and latency
+  simulators/sequence.ts    ordering exercises defined in lesson files (blocks and what each one needs)
 ```
 
 ## Adding a lesson
 
 1. Copy a lesson in `content/lessons/` and change the text, choices and run events. `kind` (`ci`, `agent`, `docker`, `render` or `cache`) picks the scene and rules engine; `links` adds a "Go deeper" list to the end screen.
-2. Add its id to a track in `app/page.tsx`.
+   A `build` step can define its own ordering exercise with `blocks`: each block has a `log` and `why` for when it runs, and `needs` (which blocks must come before it, with the real error shown when they don't). This needs no new code, so a new lesson can reuse any existing scene.
+2. Give it the same id as its topic in `lib/tracks.ts`; the skill tree shows it as playable.
 3. `npm run build` validates it.
 
 A lesson needing a new kind of 3D scene (Docker image tower, cache) gets a new `kind`, a simulator in `lib/simulators/` and a component in `components/scene/`; the look follows the design system (colour = meaning, objects on round plinths, labels over objects).

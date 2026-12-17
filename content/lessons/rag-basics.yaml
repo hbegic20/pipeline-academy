@@ -1,0 +1,319 @@
+id: rag-basics
+track: ai
+kind: cache
+title: RAG basics
+summary: Answer from your own documents, with sources.
+minutes: 9
+xp: 150
+notebook: "Index: chunk → embed → store. Ask: embed the question → retrieve the closest chunks → send them with the question → answer with sources. Chunk by meaning (headings), keep the section title, overlap a little."
+skills:
+  - Explain the indexing and question flows of RAG
+  - Order a RAG pipeline correctly
+  - Choose RAG over a bigger model for knowledge questions
+  - Fix bad retrieval with better chunking
+links:
+  - title: Building with the Claude API (Anthropic Academy, free)
+    url: https://academy.claude.com/courses/building-with-the-claude-api
+steps:
+  - type: concept
+    title: Give the model the right pages
+    body: "An LLM doesn’t know your HR policies. Retrieval-augmented generation (RAG) finds the few passages that answer the question and puts them in the prompt. First you index your documents once: split them into chunks, turn each chunk into an embedding, store it. Then for every question: embed it, find the closest chunks, and let the model answer from them, with sources."
+    terms:
+      - term: RAG
+        meaning: Retrieve relevant text first, then generate an answer from it.
+      - term: Chunk
+        meaning: A piece of a document, often a section or a few paragraphs.
+      - term: Embedding
+        meaning: Numbers that capture a text’s meaning, so similar texts are close together.
+      - term: Top-k
+        meaning: How many of the closest chunks you retrieve, like 4.
+  - type: build
+    title: Build the HR bot’s pipeline
+    body: Order the steps so the bot answers “How many vacation days do I get?” from the actual HR handbook.
+    start:
+      - question
+      - llm
+      - cite
+    goal: The answer comes from retrieved handbook passages and cites them.
+    setup: &a1
+      nodes:
+        - user
+        - server
+        - llm
+        - db
+        - docs
+    predict: "Before you run it: will the answer come from your handbook?"
+    intro:
+      - node: user
+        title: Question
+        ok: 1
+        t: 0/0
+        log: 'User: "How many vacation days do I get?"'
+        why: An employee asks the HR bot.
+    done:
+      node: user
+      title: Answered from the handbook
+      log: ✓ "You get 28 vacation days a year." [Handbook §4.2 Vacation]
+      why: The answer is grounded in your document, and the source lets the employee check it.
+    blocks:
+      - id: chunk
+        name: Split the handbook into chunks
+        node: docs
+        code: "const chunks = splitByHeadings(handbook, { overlap: 50 })"
+        log: ✓ 412 chunks, one per section
+        why: Small, meaningful pieces can be found precisely.
+      - id: embed
+        name: Embed every chunk
+        node: db
+        code: const vectors = await embed(chunks.map((c) => c.text))
+        log: ✓ 412 embeddings
+        why: Each chunk becomes a vector that captures its meaning.
+        needs:
+          - id: chunk
+            log: "Error: nothing to embed"
+            why: Split the documents first.
+      - id: store
+        name: Store them in the vector DB
+        node: db
+        code: await vectorDb.upsert(chunks, vectors)
+        log: ✓ index hr-handbook ready
+        why: Indexing happens once, not on every question.
+        needs:
+          - id: embed
+            log: "Error: no vectors to store"
+            why: Embed the chunks before storing them.
+      - id: question
+        name: Embed the question
+        node: server
+        code: const q = await embed([question])
+        log: ✓ question embedded
+        why: The question goes through the same embedding model, so it can be compared with the chunks.
+      - id: retrieve
+        name: Find the 4 closest chunks
+        node: db
+        code: "const hits = await vectorDb.search(q, { topK: 4 })"
+        log: ✓ §4.2 Vacation (0.91) · §4.3 Public holidays (0.78) · …
+        why: The most similar passages are almost always the relevant ones.
+        needs:
+          - id: store
+            log: "Error: index hr-handbook does not exist"
+            why: Search an index that has been built.
+          - id: question
+            log: "Error: q is not defined"
+            why: Embed the question before searching with it.
+      - id: llm
+        name: Answer from the passages
+        node: llm
+        code: 'messages: [{ role: "user", content: `Answer only from these passages:\n${format(hits)}\n\nQuestion: ${question}` }]'
+        log: ✓ answer built from §4.2
+        why: The model answers from text you gave it, not from memory.
+        needs:
+          - id: retrieve
+            log: |-
+              ⚠ no passages in the prompt
+              Error: "Usually employees get 20 days." (made up)
+            why: Without retrieved passages, the model guesses from general knowledge.
+      - id: cite
+        name: Show the answer with sources
+        node: user
+        code: "chat.reply(answer, { sources: hits.map((h) => h.title) })"
+        log: ✓ answer + [Handbook §4.2]
+        why: Sources let people check the answer, and make wrong ones easy to spot.
+        needs:
+          - id: llm
+            log: "Error: no answer to show"
+            why: Ask the model before replying.
+  - type: choice
+    label: Ticket
+    title: The bot makes up HR answers
+    body: "Nina, HR: “The bot told someone they get 20 vacation days. It’s 28! It sounds so sure of itself.”"
+    setup: *a1
+    choices:
+      - text: Switch to the biggest, smartest model
+        stars: 1
+        feedback: A bigger model still has never seen your handbook. It guesses more fluently.
+        say: Typically 20–25 days. (still guessing)
+        stats:
+          - label: Accuracy
+            value: guessing
+            score: 15
+          - label: Cost
+            value: 3× higher
+            score: 20
+        run:
+          setup: {}
+          events:
+            - node: user
+              title: Question
+              ok: 1
+              t: 0.0s
+              log: '"How many vacation days do I get?"'
+              why: Same question.
+            - node: llm
+              title: Big model
+              ok: 0
+              t: 2.4s
+              log: 'Error: "Typically 20–25 days, depending on your contract." (not in your handbook)'
+              why: No retrieval, no facts. Just a better-sounding guess.
+      - text: Add RAG over the HR handbook and show sources with every answer
+        stars: 3
+        feedback: The model lacks the facts; retrieval gives them. With sources, people can check every answer.
+        say: 28 days [Handbook §4.2]
+        stats:
+          - label: Accuracy
+            value: from the handbook
+            score: 90
+          - label: Cost
+            value: about the same
+            score: 80
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Embed the question
+              ok: 1
+              t: 0.0s
+              log: ✓ question embedded
+              why: Same model as the chunks.
+            - node: db
+              title: Retrieve
+              ok: 1
+              t: 0.1s
+              log: ✓ §4.2 Vacation (0.91)
+              why: The right passage is found.
+            - node: llm
+              title: Answer from passages
+              ok: 1
+              t: 1.5s
+              log: ✓ "You get 28 vacation days a year."
+              why: Grounded in your document.
+            - node: user
+              title: With source
+              ok: 1
+              t: 1.5s
+              log: ✓ [Handbook §4.2 Vacation]
+              why: Checkable.
+      - text: Paste the whole 400-page handbook into every prompt
+        stars: 2
+        feedback: It can work, but every question pays for 400 pages of tokens, answers are slower, and details get lost in all that text.
+        say: 28 days (after 9 s, $0.60)
+        stats:
+          - label: Accuracy
+            value: mostly right
+            score: 65
+          - label: Cost
+            value: 40× higher
+            score: 5
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Build prompt
+              ok: 2
+              t: 0.0s
+              log: ⚠ 310,000 tokens of handbook per question
+              why: Every question carries every page.
+            - node: llm
+              title: Answer
+              ok: 1
+              t: 9.0s
+              log: ✓ "28 vacation days." · $0.60
+              why: Right this time, but slow and expensive.
+  - type: choice
+    label: Incident
+    title: "Parental leave: not found"
+    body: Employees asking about parental leave get “I couldn’t find that in the handbook”. The policy is there, inside a table in a huge chunk that also covers sick leave and insurance.
+    error: |-
+      retrieve("How long is parental leave?")
+      → §7 Benefits overview (0.52), §2 Welcome (0.49), §9 Insurance (0.47)
+      → chunk size: 4,000 tokens · the leave table is split across two chunks
+    setup: *a1
+    choices:
+      - text: Increase top-k from 4 to 50 chunks
+        stars: 2
+        feedback: The right text might now be somewhere in the prompt, but so is a lot of noise, and every question costs more. The chunks themselves are still the problem.
+        say: Probably 16 weeks? (unsure)
+        run:
+          setup: {}
+          events:
+            - node: db
+              title: Retrieve 50
+              ok: 2
+              t: 0.2s
+              log: ⚠ 50 chunks · 180,000 tokens
+              why: Lots of loosely related text.
+            - node: user
+              title: Answer
+              ok: 2
+              t: 6.0s
+              log: ⚠ "Parental leave may be up to 16 weeks." (hedged)
+              why: The table is still split, so the answer is unsure.
+      - text: Re-chunk by headings with a small overlap, keep each section’s title in its chunk, and keep tables whole
+        stars: 3
+        feedback: Each chunk now covers one topic with its title, so the question “parental leave” matches the “Parental leave” section closely.
+        say: 16 weeks, fully paid [Handbook §7.4]
+        code: |-
+          splitByHeadings(handbook, {
+            maxTokens: 500,
+            overlap: 50,
+            keepTitle: true,
+            keepTablesWhole: true,
+          })
+        run:
+          setup: {}
+          events:
+            - node: docs
+              title: Re-index
+              ok: 1
+              t: 0.0s
+              log: ✓ 412 chunks · one section each · tables intact
+              why: Chunks follow the document’s structure.
+            - node: db
+              title: Retrieve
+              ok: 1
+              t: 0.1s
+              log: ✓ §7.4 Parental leave (0.93)
+              why: A clear, close match.
+            - node: user
+              title: Answer
+              ok: 1
+              t: 1.4s
+              log: ✓ "16 weeks, fully paid." [Handbook §7.4]
+              why: Found and cited.
+      - text: Switch to a different vector database
+        stars: 1
+        feedback: Every vector database returns the closest vectors. If the chunks are bad, the closest ones are still bad.
+        say: I couldn’t find that in the handbook.
+        run:
+          setup: {}
+          events:
+            - node: db
+              title: New database, same chunks
+              ok: 0
+              t: 0.1s
+              log: "Error: §7 Benefits overview (0.52) · same results"
+              why: The problem was never the database.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: The model answers HR questions wrongly but confidently. What’s missing?
+        answers:
+          - A bigger model
+          - "The facts: retrieved passages from your documents"
+          - A higher temperature
+        correct: 1
+        why: The model can’t know your policies. RAG puts them in the prompt.
+      - q: Which steps happen once, not for every question?
+        answers:
+          - Embed the question and retrieve
+          - Chunk, embed and store the documents
+          - Generate the answer
+        correct: 1
+        why: Indexing is done up front; each question only embeds itself and searches.
+      - q: Retrieval keeps returning loosely related chunks. What do you check first?
+        answers:
+          - The vector database vendor
+          - How the documents were chunked
+          - The model’s temperature
+        correct: 1
+        why: Chunks that mix topics or split a table are the most common cause of bad retrieval.

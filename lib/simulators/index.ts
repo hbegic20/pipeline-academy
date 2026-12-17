@@ -1,9 +1,10 @@
-import type { Kind, RunEvent, Setup } from "../types";
+import type { Kind, Lesson, RunEvent, Setup } from "../types";
 import { ALL_CI_STEPS, CI_STEPS, simulateCi, workflowYaml, type CiStep } from "./ci";
 import { AGENT_STEPS, ALL_AGENT_STEPS, agentCode, simulateAgent, type AgentStep } from "./agent";
 import { ALL_DOCKER_STEPS, DOCKER_STEPS, dockerfile, simulateDocker, type DockerStep } from "./docker";
 import { renderDemo } from "./render";
 import { cacheDemo } from "./cache";
+import { sequenceSim } from "./sequence";
 
 export type Simulator = {
   steps: Record<string, { name: string }>;
@@ -33,9 +34,20 @@ export const SIMS: Partial<Record<Kind, Simulator>> = {
   },
 };
 
-export function demoOf(kind: Kind): { events: RunEvent[]; setup: Setup } {
-  if (kind === "render") return renderDemo();
-  if (kind === "cache") return cacheDemo();
-  const sim = SIMS[kind]!;
+export function simFor(lesson: Lesson): Simulator | undefined {
+  const build = lesson.steps.find((s) => s.type === "build");
+  if (build?.type === "build" && build.blocks) return sequenceSim(lesson.kind, { ...build, blocks: build.blocks });
+  return SIMS[lesson.kind];
+}
+
+export function demoOf(lesson: Lesson): { events: RunEvent[]; setup: Setup } {
+  const build = lesson.steps.find((s) => s.type === "build");
+  if (build?.type === "build" && build.blocks) {
+    const sim = simFor(lesson)!;
+    return { events: sim.run(sim.all), setup: sim.setup?.(sim.all) ?? {} };
+  }
+  if (lesson.kind === "render") return renderDemo();
+  if (lesson.kind === "cache") return cacheDemo();
+  const sim = SIMS[lesson.kind]!;
   return { events: sim.run(sim.all), setup: sim.setup?.(sim.all) ?? {} };
 }

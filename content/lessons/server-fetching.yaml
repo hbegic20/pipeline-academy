@@ -1,0 +1,368 @@
+id: server-fetching
+track: next
+kind: render
+title: Fetching data on the server
+summary: async components, no waterfalls, no leaks.
+minutes: 8
+xp: 150
+notebook: "Server Components can be async: await the database directly. Start independent queries together with Promise.all. Keep database code in a server-only module and pass data down as props."
+skills:
+  - Fetch data in an async Server Component
+  - Spot a request waterfall and run queries in parallel
+  - Keep database code out of the browser bundle with server-only
+  - Pass server data to Client Components as props
+links:
+  - title: "Next.js docs: Fetching data"
+    url: https://nextjs.org/docs/app/getting-started/fetching-data
+steps:
+  - type: concept
+    title: await, right in the component
+    body: A Server Component can be an async function. It awaits the database directly, renders HTML on the server and sends only that HTML to the browser. No API route, no useEffect, no loading spinner for the first paint.
+    code: |-
+      export default async function ProductPage() {
+        const products = await db.product.findMany()
+        return <ProductList products={products} />
+      }
+    terms:
+      - term: async component
+        meaning: A Server Component that can await data before it renders.
+      - term: Waterfall
+        meaning: Requests that wait for each other although they don’t need to.
+      - term: Promise.all
+        meaning: Starts several promises together and waits for all of them.
+      - term: server-only
+        meaning: A package that makes the build fail if a file is imported into client code.
+  - type: build
+    title: Load the product page fast
+    body: The page needs products and reviews. They don’t depend on each other. Order the server work so both queries run at the same time before the page renders.
+    start:
+      - products
+      - await
+      - render
+    goal: Both queries start together and the page renders once with all the data.
+    setup: &a1
+      components:
+        - id: ProductPage
+          side: s
+          kb: 6
+        - id: ProductList
+          side: s
+          kb: 24
+        - id: Reviews
+          side: s
+          kb: 18
+        - id: AddToCart
+          side: c
+          kb: 4
+    predict: "Before you run it: will the page render with products and reviews?"
+    intro:
+      - node: browser
+        title: Request the page
+        ok: 1
+        t: 0/0
+        log: GET /products/trail-shoes
+        why: The browser asks for the product page.
+    done:
+      node: browser
+      title: Page ready
+      log: ✓ HTML with products and reviews · 140 ms on the server
+      why: Both queries ran side by side, so the page waited for the slower one, not for both in a row.
+    blocks:
+      - id: products
+        name: Start the products query
+        node: db
+        code: const productsP = db.product.findMany()
+        log: ✓ products query started (120 ms)
+        why: Starting a query returns a promise right away. No await yet, so the next line runs immediately.
+      - id: reviews
+        name: Start the reviews query
+        node: db
+        code: "const reviewsP = db.review.findMany({ where: { productId } })"
+        log: ✓ reviews query started (140 ms)
+        why: Both queries are now running at the same time.
+        missing: "The page renders without reviews: nothing ever fetched them."
+      - id: await
+        name: Wait for both
+        node: server
+        code: const [products, reviews] = await Promise.all([productsP, reviewsP])
+        log: ✓ both done after 140 ms (not 260 ms)
+        why: Promise.all waits for the slowest query only.
+        needs:
+          - id: products
+            log: "ReferenceError: productsP is not defined"
+            why: You can’t await a query that hasn’t been started.
+          - id: reviews
+            log: "ReferenceError: reviewsP is not defined"
+            why: Start the reviews query before waiting for it.
+      - id: render
+        name: Render the page
+        node: server
+        code: return <ProductPage products={products} reviews={reviews} />
+        log: ✓ HTML rendered on the server
+        why: The HTML already contains the data, so the browser shows it on first paint.
+        needs:
+          - id: await
+            log: |-
+              Error: products is a Promise, not an array
+                products.map is not a function
+            why: Rendering before the data has arrived gives you promises instead of rows.
+  - type: choice
+    label: Ticket
+    title: The 3-second product page
+    body: "Lea, product: “The product page takes 3 seconds before anything shows.” The page awaits products, then reviews, then related items, each in turn."
+    error: |-
+      const products = await getProducts()   // 1.0 s
+      const reviews  = await getReviews()    // 1.1 s
+      const related  = await getRelated()    // 0.9 s
+    setup: *a1
+    choices:
+      - text: Show a loading spinner so it feels faster
+        stars: 1
+        feedback: The page still takes 3 seconds. A spinner tells users to wait; it doesn’t make them wait less.
+        say: Spinner… for 3 seconds.
+        stats:
+          - label: First paint
+            value: 3.0 s
+            score: 15
+          - label: Effort
+            value: small
+            score: 80
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Three awaits in a row
+              ok: 2
+              t: 3.0s
+              log: ⚠ 1.0 s + 1.1 s + 0.9 s = 3.0 s
+              why: Each query waits for the one before it.
+            - node: browser
+              title: Page shows
+              ok: 0
+              t: 3.1s
+              log: "Error: first paint after 3.1 s"
+              why: Users see a spinner instead of a blank page, for the same 3 seconds.
+      - text: Start all three queries together and await them with Promise.all
+        stars: 3
+        feedback: The queries don’t depend on each other, so they can run side by side. The page now waits about 1.1 s, for the slowest one.
+        say: Page ready in 1.1 s.
+        code: |-
+          const [products, reviews, related] = await Promise.all([
+            getProducts(), getReviews(), getRelated(),
+          ])
+        stats:
+          - label: First paint
+            value: 1.1 s
+            score: 80
+          - label: Effort
+            value: small
+            score: 85
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Start all three
+              ok: 1
+              t: 0.0s
+              log: ✓ 3 queries running in parallel
+              why: Nothing waits for anything else.
+            - node: db
+              title: Queries finish
+              ok: 1
+              t: 1.1s
+              log: "✓ slowest query: reviews, 1.1 s"
+              why: The total is the slowest query, not the sum.
+            - node: browser
+              title: Page shows
+              ok: 1
+              t: 1.2s
+              log: ✓ first paint after 1.2 s
+              why: Almost three times faster with one change.
+      - text: Move the data fetching into useEffect in a Client Component
+        stars: 1
+        feedback: Now the browser has to download JavaScript, run it, and only then start three requests. It’s slower and ships more code.
+        say: Loading… (3.6 s)
+        stats:
+          - label: First paint
+            value: 3.6 s
+            score: 10
+          - label: JS sent
+            value: +46 KB
+            score: 35
+        run:
+          setup:
+            components:
+              - id: ProductPage
+                side: c
+                kb: 6
+              - id: ProductList
+                side: c
+                kb: 24
+              - id: Reviews
+                side: c
+                kb: 18
+              - id: AddToCart
+                side: c
+                kb: 4
+          events:
+            - node: browser
+              title: Empty HTML
+              ok: 2
+              t: 0.3s
+              log: ⚠ page shell with no products
+              why: The server sends nothing useful.
+            - node: browser
+              title: Download JavaScript
+              ok: 2
+              t: 0.9s
+              log: ⚠ 92 KB before any request starts
+              why: The browser must load and run the code first.
+            - node: server
+              title: Three API calls
+              ok: 0
+              t: 3.6s
+              log: "Error: first paint after 3.6 s"
+              why: The waterfall is still there, plus the time to load JavaScript.
+  - type: choice
+    label: Incident
+    title: The build can’t find pg
+    body: "A teammate added a “Low stock” badge to AddToCart, a Client Component, by importing the database helper. The build fails:"
+    error: |-
+      Module not found: Can't resolve 'pg' in 'lib/db.ts'
+      Import trace: components/AddToCart.tsx ("use client")
+    setup:
+      components:
+        - id: ProductPage
+          side: s
+          kb: 6
+        - id: ProductList
+          side: s
+          kb: 24
+        - id: Reviews
+          side: s
+          kb: 18
+        - id: AddToCart
+          side: c
+          kb: 4
+          err: true
+    choices:
+      - text: Add a browser polyfill for pg so it builds
+        stars: 1
+        feedback: Even if it built, the browser can’t open a database connection, and your connection string would be in the bundle.
+        say: Build passes. DB URL is public.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Build
+              ok: 2
+              t: 0:00
+              log: ⚠ compiled with pg polyfill
+              why: The database driver now ships to the browser.
+            - node: browser
+              title: Badge loads
+              ok: 0
+              t: 0.8s
+              log: "Error: connect ECONNREFUSED · DATABASE_URL visible in bundle"
+              why: Browsers can’t reach your database, and the secret leaked.
+      - text: Read the stock in the Server Component and pass it to AddToCart as a prop; mark lib/db.ts with import "server-only"
+        stars: 3
+        feedback: The server reads the data and hands a plain number to the Client Component. server-only makes the build fail early if database code is ever imported into client code again.
+        say: Low stock badge works.
+        code: |-
+          // lib/db.ts
+          import "server-only"
+
+          // ProductPage.tsx (Server Component)
+          const stock = await db.stock.count({ where: { productId } })
+          return <AddToCart stock={stock} />
+        run:
+          setup:
+            components:
+              - id: ProductPage
+                side: s
+                kb: 6
+              - id: ProductList
+                side: s
+                kb: 24
+              - id: Reviews
+                side: s
+                kb: 18
+              - id: AddToCart
+                side: c
+                kb: 4
+          events:
+            - node: server
+              title: Build
+              ok: 1
+              t: 0:00
+              log: ✓ Compiled successfully
+              why: No database code in the client bundle.
+            - node: db
+              title: Read stock
+              ok: 1
+              t: 0.1s
+              log: ✓ 3 left in stock
+              why: The Server Component reads it.
+            - node: browser
+              title: Badge shows
+              ok: 1
+              t: 0.4s
+              log: ✓ AddToCart got stock={3} as a prop
+              why: Plain data crosses the boundary, not database code.
+      - text: Remove "use client" from AddToCart
+        stars: 2
+        feedback: It builds and the badge shows, but the Add to cart button no longer reacts to clicks. It needed to be a Client Component.
+        say: Badge shows. Button does nothing.
+        run:
+          setup:
+            components:
+              - id: ProductPage
+                side: s
+                kb: 6
+              - id: ProductList
+                side: s
+                kb: 24
+              - id: Reviews
+                side: s
+                kb: 18
+              - id: AddToCart
+                side: s
+                kb: 4
+          events:
+            - node: server
+              title: Build
+              ok: 1
+              t: 0:00
+              log: ✓ Compiled successfully
+              why: AddToCart is now a Server Component.
+            - node: browser
+              title: Click Add to cart
+              ok: 0
+              t: 2.0s
+              log: "Error: onClick handlers can't be passed to Server Components"
+              why: Interactive parts need the browser.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Three independent queries take 1.0 s, 1.1 s and 0.9 s. How long with Promise.all?
+        answers:
+          - About 3.0 s
+          - About 1.1 s
+          - About 0.9 s
+        correct: 1
+        why: They run side by side, so you wait for the slowest one.
+      - q: A Client Component needs data from the database. What’s the usual pattern?
+        answers:
+          - Import the database helper into it
+          - Fetch in a Server Component and pass the data as props
+          - Use a NEXT_PUBLIC_ connection string
+        correct: 1
+        why: The server reads the data and passes plain values down.
+      - q: What does import "server-only" do?
+        answers:
+          - Speeds up the file
+          - Makes the build fail if the file is imported into client code
+          - Hides the file from Git
+        correct: 1
+        why: It turns an accidental leak into a build error you see right away.

@@ -17,6 +17,18 @@ export type Kind = (typeof KINDS)[number];
 const Setup = z.record(z.string(), z.unknown()).default({});
 export type Setup = Record<string, unknown>;
 
+const BuildBlock = z.object({
+  id: z.string(),
+  name: z.string(),
+  code: z.string().optional(),
+  node: z.string().optional(),
+  log: z.string(),
+  why: z.string(),
+  missing: z.string().optional(),
+  needs: z.array(z.object({ id: z.string(), log: z.string(), why: z.string() })).default([]),
+});
+export type BuildBlock = z.infer<typeof BuildBlock>;
+
 const Stat = z.object({ label: z.string(), value: z.string(), score: z.number().min(0).max(100) });
 
 const Choice = z.object({
@@ -44,7 +56,12 @@ const QuizQuestion = z.object({
 
 export const Step = z.discriminatedUnion("type", [
   z.object({ type: z.literal("concept"), title: z.string(), body: z.string(), code: z.string().optional(), terms: z.array(z.object({ term: z.string(), meaning: z.string() })).default([]) }),
-  z.object({ type: z.literal("build"), title: z.string(), body: z.string(), start: z.array(z.string()), goal: z.string() }),
+  z.object({
+    type: z.literal("build"), title: z.string(), body: z.string(), start: z.array(z.string()), goal: z.string(),
+    blocks: z.array(BuildBlock).optional(), intro: z.array(RunEvent).default([]), predict: z.string().optional(),
+    done: z.object({ node: z.string().optional(), title: z.string(), log: z.string(), why: z.string() }).optional(),
+    setup: Setup, target: z.enum(["preview", "prod"]).default("preview"),
+  }),
   z.object({ type: z.literal("explore"), title: z.string(), body: z.string(), goal: z.string() }),
   z.object({ type: z.literal("choice"), label: z.string(), title: z.string(), body: z.string(), error: z.string().optional(), hint: z.string().optional(), setup: Setup, choices: z.array(Choice).min(2) }),
   z.object({ type: z.literal("quiz"), title: z.string(), questions: z.array(QuizQuestion).min(1) }),

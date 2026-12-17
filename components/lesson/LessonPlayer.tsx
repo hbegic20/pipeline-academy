@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Kind, Lesson, RunEvent, Setup, Step } from "@/lib/types";
-import { demoOf, SIMS, type Simulator } from "@/lib/simulators";
+import { demoOf, simFor, type Simulator } from "@/lib/simulators";
 import { useProgress, type QuizResult } from "@/lib/progress";
 import Timeline from "./Timeline";
 import { Bars, CacheExplore, RenderExplore } from "./Explore";
@@ -26,9 +26,9 @@ const ghost = "flex min-h-[50px] w-full items-center justify-center rounded-2xl 
 type NextLesson = { id: string; title: string } | null;
 
 export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; nextLesson: NextLesson }) {
-  const sim = SIMS[lesson.kind];
+  const sim = useMemo(() => simFor(lesson), [lesson]);
   const Scene = SCENES[lesson.kind];
-  const demo = useMemo(() => demoOf(lesson.kind), [lesson.kind]);
+  const demo = useMemo(() => demoOf(lesson), [lesson]);
   const FULL_GATES = useMemo(() => (sim ? sim.all.map((s) => sim.steps[s].name) : []), [sim]);
   const [stepIdx, setStepIdx] = useState(0);
   const [scene, setScene] = useState<SceneCfg>({ gates: FULL_GATES, target: "preview", bypassGates: false, setup: demo.setup });
@@ -142,7 +142,7 @@ function BuildStep({ step, sim: maybeSim, play, reset, run, shown, running, sele
   const sim = maybeSim!;
   const [wf, setWf] = useState<string[]>(step.start);
   const [pred, setPred] = useState<boolean | null>(null);
-  const cfg = (w: string[]) => ({ gates: w.map((s) => sim.steps[s].name), setup: sim.setup?.(w) });
+  const cfg = (w: string[]) => ({ gates: w.map((s) => sim.steps[s].name), setup: sim.setup?.(w), target: step.target });
   useEffect(() => { reset(cfg(wf)); }, [wf, reset, sim]);
 
   const finished = !running && !!run && shown === run.events.length;

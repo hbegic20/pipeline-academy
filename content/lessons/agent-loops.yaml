@@ -1,0 +1,287 @@
+id: agent-loops
+track: ai
+kind: agent
+title: Agent loops
+summary: Let the model call tools until the job is done.
+minutes: 9
+xp: 150
+notebook: 'while (stop_reason === "tool_use") { run every tool → send every tool_result → ask again }, with a turn limit. A failed tool returns is_error: true instead of crashing.'
+skills:
+  - Write an agent loop around stop_reason
+  - Return every tool result, including errors, in one message
+  - Cap turns and cost so an agent can’t run forever
+  - Recover from tool failures without crashing the app
+links:
+  - title: "Anthropic: Building effective agents"
+    url: https://www.anthropic.com/engineering/building-effective-agents
+steps:
+  - type: concept
+    title: Ask, act, repeat
+    body: "Some questions need several tool calls. An agent loop keeps going: send the conversation, run whatever tools Claude asks for, send the results back, and ask again. It stops when Claude answers in plain text (stop_reason end_turn) or when your limit is reached."
+    code: |-
+      while (res.stop_reason === "tool_use" && turns++ < 10) {
+        const results = await runTools(res.content)
+        messages.push({ role: "assistant", content: res.content },
+                      { role: "user", content: results })
+        res = await claude.messages.create({ ...request, messages })
+      }
+    terms:
+      - term: Agent loop
+        meaning: Code that keeps calling the model and its tools until the task is done.
+      - term: Turn
+        meaning: One request to the model and its response.
+      - term: end_turn
+        meaning: The stop reason when Claude has finished and answered in text.
+      - term: is_error
+        meaning: A tool_result flag that tells Claude the tool failed and why.
+  - type: build
+    title: Write the loop
+    body: "The customer asks: “Can I reorder my last order, and when would it arrive?” That needs two tools: get_order, then check_stock. Build a loop that handles any number of tool calls."
+    start:
+      - send
+      - answer
+    goal: The loop runs every tool Claude asks for, has a limit, and answers in text.
+    predict: "Before you run it: will the customer get an answer?"
+    intro:
+      - node: user
+        title: Customer asks
+        ok: 1
+        t: 0/0
+        log: 'Customer: "Can I reorder my last order, and when would it arrive?"'
+        why: This needs more than one tool call.
+    done:
+      node: user
+      title: Answered
+      log: '✓ Bot: "Yes, all 3 items are in stock. Reorder today and it arrives Thursday."'
+      why: Two turns of tools, then a text answer, inside a loop with a safety limit.
+    blocks:
+      - id: send
+        name: Ask Claude with the tools
+        node: model
+        code: let res = await claude.messages.create({ ...request, messages })
+        log: '← stop_reason: "tool_use" · get_order { customer: 88 }'
+        why: Claude asks for the first tool.
+      - id: loop
+        name: Loop while stop_reason is tool_use
+        node: app
+        code: while (res.stop_reason === "tool_use") {
+        log: "✓ turn 1: tool_use"
+        why: Keep going as long as Claude wants tools. You don’t know in advance how many it will need.
+        needs:
+          - id: send
+            log: "TypeError: Cannot read properties of undefined (reading 'stop_reason')"
+            why: There’s no response to check until you ask Claude.
+      - id: limit
+        name: Stop after 10 turns
+        node: app
+        code: "  if (++turns > 10) break"
+        log: ✓ turn 1 of 10
+        why: A cap stops a confused agent from looping forever and spending money.
+        needs:
+          - id: loop
+            log: "Error: break outside of a loop"
+            why: The limit belongs inside the loop.
+        missing: Nothing stops the loop if Claude keeps calling tools. One bad conversation can cost a fortune.
+      - id: run
+        name: Run every requested tool
+        node: mcp
+        code: "  const results = await Promise.all(toolUses(res).map(runTool))"
+        log: |-
+          ✓ get_order → order 1042: 3 items
+          ✓ check_stock → all 3 in stock (turn 2)
+        why: Claude can ask for several tools at once. Run them all.
+        needs:
+          - id: loop
+            log: |-
+              Error: tools ran once, then the app stopped
+              Bot: (no answer)
+            why: Without a loop, the app only handles the first tool request.
+      - id: reply
+        name: Send all results and ask again
+        node: model
+        code: |2-
+            messages.push({ role: "assistant", content: res.content },
+                          { role: "user", content: results })
+            res = await claude.messages.create({ ...request, messages })
+          }
+        log: "✓ turn 2: check_stock · turn 3: end_turn"
+        why: All tool_results go back in one user message, then the loop checks stop_reason again.
+        needs:
+          - id: run
+            log: "400 invalid_request_error: `tool_use` ids were found without `tool_result` blocks immediately after"
+            why: Every tool_use needs its tool_result before you call Claude again.
+      - id: answer
+        name: Show the answer
+        node: user
+        code: chat.reply(textOf(res))
+        log: ✓ final text from Claude
+        why: After the loop, the last response is plain text.
+        needs:
+          - id: loop
+            log: |-
+              chat.reply(undefined)
+              Error: last response was a tool request (stop_reason: tool_use)
+            why: The response you showed was a request for a tool, not an answer.
+  - type: choice
+    label: Ticket
+    title: The $30 conversation
+    body: "Finance: “One support chat cost $30 yesterday.” The logs show the agent called search_orders 40 times with slightly different queries; every search returned an empty list."
+    choices:
+      - text: Lower max_tokens so each response is shorter
+        stars: 1
+        feedback: Each turn gets a little cheaper, but the loop still runs 40 times. The cost comes from the number of turns, not their length.
+        stats:
+          - label: Cost per chat
+            value: $27
+            score: 15
+          - label: Answers
+            value: same
+            score: 50
+        run:
+          events:
+            - node: model
+              title: Turn 1 … 40
+              ok: 2
+              t: 40×
+              log: ⚠ search_orders → [] · search_orders → [] · …
+              why: Shorter responses, same endless loop.
+            - node: user
+              title: Customer waits
+              ok: 0
+              t: 3:10
+              log: "Error: no answer after 3 minutes · $27"
+              why: Still no turn limit, still no useful tool result.
+      - text: "Add a turn limit and make the tool explain empty results: “No orders for that email. Ask the customer for their order number.”"
+        stars: 3
+        feedback: "Two fixes: a cap stops runaway loops, and a helpful tool result tells Claude what to do instead of guessing new queries."
+        code: |-
+          if (orders.length === 0) return "No orders found for that email. Ask the customer for their order number."
+          if (++turns > 10) return handOffToHuman()
+        stats:
+          - label: Cost per chat
+            value: $0.04
+            score: 95
+          - label: Answers
+            value: better
+            score: 85
+        run:
+          events:
+            - node: mcp
+              title: search_orders
+              ok: 1
+              t: 1.2s
+              log: ✓ "No orders found for that email. Ask the customer for their order number."
+              why: The empty result now says what to do next.
+            - node: user
+              title: Bot asks
+              ok: 1
+              t: 1.9s
+              log: '✓ Bot: "I couldn’t find an order with that email. What’s your order number?"'
+              why: One search, one question, done.
+      - text: Switch the agent to a cheaper model
+        stars: 2
+        feedback: Each turn costs less, but the loop is still unbounded, and the empty tool result still gives no guidance.
+        stats:
+          - label: Cost per chat
+            value: $9
+            score: 45
+          - label: Answers
+            value: worse
+            score: 35
+        run:
+          events:
+            - node: model
+              title: Turn 1 … 40
+              ok: 2
+              t: 40×
+              log: ⚠ search_orders → [] repeated
+              why: Cheaper turns, same problem.
+            - node: user
+              title: Customer waits
+              ok: 0
+              t: 2:30
+              log: "Error: no answer · $9"
+              why: The root causes are still there.
+  - type: choice
+    label: Incident
+    title: One tool error, whole chat dead
+    body: The shipping API timed out, check_stock threw, and the customer’s chat shows a blank error page.
+    error: |-
+      Unhandled Rejection: Error: shipping API timeout after 5000ms
+        at checkStock (tools.ts:31)
+    choices:
+      - text: "Return a tool_result with is_error: true and the reason, and let Claude continue"
+        stars: 3
+        feedback: Tool failures are normal. Tell Claude what went wrong; it can try another way or explain the problem to the customer.
+        code: |-
+          try {
+            return { type: "tool_result", tool_use_id: use.id, content: await run(use) }
+          } catch (err) {
+            return { type: "tool_result", tool_use_id: use.id, is_error: true, content: `Failed: ${err.message}` }
+          }
+        run:
+          events:
+            - node: mcp
+              title: check_stock fails
+              ok: 2
+              t: 5.0s
+              log: '⚠ tool_result is_error: true · "Failed: shipping API timeout"'
+              why: The error becomes information instead of a crash.
+            - node: user
+              title: Bot explains
+              ok: 1
+              t: 5.8s
+              log: '✓ Bot: "Stock check is down right now. Your items were in stock this morning; want me to reorder anyway?"'
+              why: The chat keeps working.
+      - text: Leave out the failed tool’s result and continue with the others
+        stars: 1
+        feedback: The API requires a tool_result for every tool_use. Leaving one out makes the next request fail.
+        run:
+          events:
+            - node: model
+              title: Next request
+              ok: 0
+              t: 5.1s
+              log: "400 invalid_request_error: `tool_use` ids were found without `tool_result` blocks immediately after: toolu_02"
+              why: Every tool request must be answered, even if the answer is an error.
+      - text: Retry the tool up to 3 times, then show the error page
+        stars: 2
+        feedback: Retries help with brief glitches, but a 15-second outage still ends in a blank page. Fall back to an is_error result after the retries.
+        run:
+          events:
+            - node: mcp
+              title: Retry ×3
+              ok: 2
+              t: 15s
+              log: ⚠ timeout · timeout · timeout
+              why: The outage lasts longer than the retries.
+            - node: user
+              title: Error page
+              ok: 0
+              t: 15.2s
+              log: "Error: something went wrong"
+              why: The customer waited 15 seconds for a blank page.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: When should an agent loop stop?
+        answers:
+          - After exactly one tool call
+          - When stop_reason is end_turn, or when your turn limit is reached
+          - When a tool returns data
+        correct: 1
+        why: Claude decides when it’s done; your limit protects you when it isn’t.
+      - q: A tool throws an exception. What should the loop send back?
+        answers:
+          - Nothing for that tool
+          - "A tool_result with is_error: true and the reason"
+          - The same request again
+        correct: 1
+        why: Every tool_use needs a tool_result. An error result lets Claude adapt.
+      - q: Claude asks for two tools in one response. How do you return the results?
+        answers:
+          - Two separate user messages
+          - Both tool_results in one user message
+          - Only the first one
+        correct: 1
+        why: Return all results together, in one message.

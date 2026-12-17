@@ -1,0 +1,341 @@
+id: server-actions
+track: next
+kind: render
+title: Server Actions
+summary: Forms and mutations without writing an API.
+minutes: 8
+xp: 150
+notebook: '"use server" functions run on the server when a form submits. Inside: check who the user is, validate the input, write, then revalidatePath. Hiding a button is not security.'
+skills:
+  - Write a Server Action and call it from a form
+  - Validate input and check permissions inside the action
+  - Refresh the page data with revalidatePath
+  - Explain why hiding a button doesn’t protect an action
+links:
+  - title: "Next.js docs: Updating data"
+    url: https://nextjs.org/docs/app/getting-started/updating-data
+steps:
+  - type: concept
+    title: A function the form can call
+    body: A Server Action is an async function marked "use server". Pass it to a form’s action and Next.js sends the form data to the server, runs the function there, and refreshes the page. You don’t write an API route or a fetch call.
+    code: |-
+      async function addToWishlist(formData: FormData) {
+        "use server"
+        await db.wishlist.create({ data: { productId: formData.get("id") } })
+        revalidatePath("/wishlist")
+      }
+
+      <form action={addToWishlist}>…</form>
+    terms:
+      - term: '"use server"'
+        meaning: Marks a function that runs on the server when called from the client.
+      - term: FormData
+        meaning: The values of the submitted form fields.
+      - term: revalidatePath
+        meaning: Tells Next.js that a page’s data changed so it renders fresh.
+      - term: Validation
+        meaning: Checking input on the server, because anyone can send anything.
+  - type: build
+    title: Save to wishlist
+    body: Order what happens when someone presses “Save to wishlist”.
+    start:
+      - submit
+      - write
+      - refresh
+    goal: The action checks the user and the input before writing, then refreshes the page.
+    setup: &a1
+      components:
+        - id: ProductPage
+          side: s
+          kb: 6
+        - id: WishlistForm
+          side: c
+          kb: 3
+    predict: "Before you run it: is this action safe and does the page update?"
+    intro:
+      - node: browser
+        title: Press Save
+        ok: 1
+        t: 0/0
+        log: "form submitted: id=trail-shoes"
+        why: The user presses the button.
+    done:
+      node: browser
+      title: Saved
+      log: ✓ Wishlist shows Trail shoes
+      why: Checked, validated, written, then the page re-rendered with the new data.
+    blocks:
+      - id: submit
+        name: Run the action on the server
+        node: server
+        code: |-
+          async function addToWishlist(formData: FormData) {
+            "use server"
+        log: '✓ POST to the action · FormData { id: "trail-shoes" }'
+        why: Next.js sends the form data to the server and calls the function.
+      - id: auth
+        name: Check who is signed in
+        node: server
+        code: |2-
+            const user = await auth()
+            if (!user) throw new Error("Sign in first")
+        log: ✓ user 88 signed in
+        why: Actions are public endpoints. Anyone can call them, so check the session inside.
+        needs:
+          - id: submit
+            log: "Error: no request to check"
+            why: The check runs inside the action.
+        missing: Anyone, signed in or not, can add rows to any wishlist.
+      - id: validate
+        name: Validate the input
+        node: server
+        code: '  const { id } = Schema.parse({ id: formData.get("id") })'
+        log: ✓ id is a known product
+        why: Never trust form data. Parse it into the shape you expect.
+        needs:
+          - id: submit
+            log: "Error: no form data yet"
+            why: There’s nothing to validate before the action runs.
+        missing: Unvalidated form data goes straight into the database.
+      - id: write
+        name: Write to the database
+        node: db
+        code: "  await db.wishlist.create({ data: { userId: user.id, productId: id } })"
+        log: ✓ INSERT wishlist (88, trail-shoes)
+        why: The write runs on the server with your database credentials.
+        needs:
+          - id: submit
+            log: "Error: write ran outside the action"
+            why: Database writes belong inside the server function.
+          - id: auth
+            log: "Error: user is not defined"
+            why: The write needs to know which user’s wishlist to update. Check the session first.
+          - id: validate
+            log: "Error: id is not defined"
+            why: Use the validated id, not raw form data.
+      - id: refresh
+        name: Refresh the page data
+        node: server
+        code: |2-
+            revalidatePath("/wishlist")
+          }
+        log: ✓ /wishlist will render fresh data
+        why: Without it, the page keeps showing the old, cached list.
+        needs:
+          - id: write
+            log: |-
+              ⚠ revalidated before anything changed
+              Error: page still shows the old list
+            why: Refresh after the write, or there’s nothing new to show.
+  - type: choice
+    label: Ticket
+    title: A “Save to wishlist” button
+    body: "Lea, product: “Add a heart button on product pages that saves the item to the user’s wishlist.” How do you build the save?"
+    setup: *a1
+    choices:
+      - text: A route handler in app/api plus a fetch call in a useEffect
+        stars: 2
+        feedback: It works, but you wrote an API endpoint, a fetch call, loading state and error handling by hand. A Server Action gives you the same thing with less code.
+        say: Saved, with 40 extra lines.
+        stats:
+          - label: Code to write
+            value: API + fetch + state
+            score: 40
+          - label: Works
+            value: yes
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: fetch('/api/wishlist')
+              ok: 1
+              t: 0.0s
+              log: POST /api/wishlist { id }
+              why: A hand-written request.
+            - node: server
+              title: Route handler
+              ok: 1
+              t: 0.1s
+              log: ✓ app/api/wishlist/route.ts
+              why: A hand-written endpoint.
+            - node: db
+              title: Insert
+              ok: 1
+              t: 0.2s
+              log: ✓ INSERT wishlist
+              why: Saved.
+            - node: browser
+              title: Update the UI
+              ok: 2
+              t: 0.3s
+              log: ⚠ manual router.refresh() to show the new state
+              why: You also have to refresh the page data yourself.
+      - text: A Server Action passed to the form’s action
+        stars: 3
+        feedback: One function, marked "use server". The form calls it, it writes on the server and revalidates the page.
+        say: Saved ♥
+        code: |-
+          <form action={addToWishlist}>
+            <input type="hidden" name="id" value={product.id} />
+            <button>♥ Save</button>
+          </form>
+        stats:
+          - label: Code to write
+            value: one function
+            score: 90
+          - label: Works
+            value: yes
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Submit
+              ok: 1
+              t: 0.0s
+              log: form action → addToWishlist
+              why: The form calls the action directly.
+            - node: db
+              title: Insert
+              ok: 1
+              t: 0.1s
+              log: ✓ INSERT wishlist
+              why: The action runs on the server.
+            - node: browser
+              title: Page refreshed
+              ok: 1
+              t: 0.2s
+              log: ✓ revalidatePath("/wishlist")
+              why: The new state shows without extra client code.
+      - text: Call the database from the button’s onClick in a Client Component
+        stars: 1
+        feedback: Client code runs in the browser. It can’t reach your database, and the connection details would end up in the bundle.
+        say: Nothing saved.
+        stats:
+          - label: Security
+            value: secrets exposed
+            score: 5
+          - label: Works
+            value: no
+            score: 5
+        run:
+          setup:
+            components:
+              - id: ProductPage
+                side: s
+                kb: 6
+              - id: WishlistForm
+                side: c
+                kb: 3
+                err: true
+          events:
+            - node: browser
+              title: onClick
+              ok: 0
+              t: 0.0s
+              log: "Error: Module not found: Can't resolve 'pg'"
+              why: Database drivers don’t run in browsers.
+  - type: choice
+    label: Incident
+    title: Anyone can delete products
+    body: "Security report: a user who isn’t an admin deleted a product by calling the deleteProduct action from the browser console. The Delete button is only shown to admins."
+    error: |-
+      POST /admin/products  (Next-Action: deleteProduct)
+      → 200 OK · product 41 deleted by user 302 (role: customer)
+    setup:
+      components:
+        - id: AdminPage
+          side: s
+          kb: 6
+        - id: DeleteButton
+          side: c
+          kb: 2
+          err: true
+    choices:
+      - text: Hide the admin page from the navigation too
+        stars: 1
+        feedback: Hiding things in the UI doesn’t stop anyone from sending the request. The action is still callable.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Console call
+              ok: 0
+              t: 0:00
+              log: "Error: product 42 deleted by user 302"
+              why: The action still runs for anyone who calls it.
+      - text: Check the role in proxy.ts for /admin pages only
+        stars: 2
+        feedback: It blocks the admin pages, but actions can be imported and called from other pages too. The check belongs inside the action itself.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Proxy check
+              ok: 1
+              t: 0:00
+              log: ✓ /admin blocked for customers
+              why: Page visits are now checked.
+            - node: browser
+              title: Action called from /shop
+              ok: 2
+              t: 0:05
+              log: ⚠ deleteProduct still runs from another page
+              why: The proxy only guards routes, not every place the action is called.
+      - text: Check the session and role inside the action before deleting
+        stars: 3
+        feedback: Every Server Action is a public endpoint. Check who is calling inside the function, every time.
+        code: |-
+          async function deleteProduct(id: string) {
+            "use server"
+            const user = await auth()
+            if (user?.role !== "admin") throw new Error("Forbidden")
+            await db.product.delete({ where: { id } })
+          }
+        run:
+          setup:
+            components:
+              - id: AdminPage
+                side: s
+                kb: 6
+              - id: DeleteButton
+                side: c
+                kb: 2
+          events:
+            - node: browser
+              title: Console call
+              ok: 1
+              t: 0:00
+              log: POST deleteProduct (user 302)
+              why: The same attack again.
+            - node: server
+              title: Role check
+              ok: 1
+              t: 0:00
+              log: ✓ 403 Forbidden · role customer
+              why: The action refuses before touching the database.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Where must permission checks for a Server Action live?
+        answers:
+          - In the component that shows the button
+          - Inside the action itself
+          - In the browser
+        correct: 1
+        why: Actions can be called directly, so the check has to run every time inside the function.
+      - q: What does revalidatePath do after a write?
+        answers:
+          - Deletes the page
+          - Makes Next.js render the page with fresh data
+          - Validates the form
+        correct: 1
+        why: It marks cached data for that path as stale so the next render shows the change.
+      - q: Why validate form data in the action even if the form has required fields?
+        answers:
+          - Browsers are slow
+          - Anyone can send any data to the action, bypassing your form
+          - Next.js requires it
+        correct: 1
+        why: Client-side checks help users; server-side checks protect your data.

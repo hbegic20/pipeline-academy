@@ -1,0 +1,280 @@
+id: deploys
+track: devops
+kind: ci
+title: Deploy strategies and rollbacks
+summary: Ship to a few users first, and undo in one step.
+minutes: 8
+xp: 150
+notebook: "Canary: v2 to 5%, watch errors and latency, then 100%. Keep v1 running so rollback is one switch. Roll back first, debug second."
+skills:
+  - Compare rolling, blue-green and canary deploys
+  - Order a canary release with a metrics check
+  - Keep the previous version ready for a one-step rollback
+  - Decide between rolling back and fixing forward
+links:
+  - title: "Google SRE book: Canarying releases"
+    url: https://sre.google/workbook/canarying-releases/
+steps:
+  - type: concept
+    title: Don’t give everyone the new version at once
+    body: A deploy replaces the version users get. Doing it all at once means every user hits a bug at the same moment. A canary deploy sends a small share of traffic to the new version first, watches error rates, and only then rolls it out to everyone. The old version stays ready, so going back is one switch.
+    terms:
+      - term: Rolling deploy
+        meaning: Servers are updated a few at a time until all run the new version.
+      - term: Blue-green
+        meaning: Two full copies; traffic switches from blue (old) to green (new) at once.
+      - term: Canary
+        meaning: The new version gets a small share of traffic first, like 5%.
+      - term: Rollback
+        meaning: Sending traffic back to the previous version.
+  - type: build
+    title: Build a canary release
+    body: Order the release so v2 reaches everyone only after it proved itself on 5% of traffic, with v1 kept ready.
+    start:
+      - build
+      - rollout
+    goal: v2 goes to 5% first, is checked, then 100%, with v1 kept for rollback.
+    target: prod
+    predict: "Before you run it: is this release safe?"
+    intro:
+      - node: laptop
+        title: Release v2
+        ok: 1
+        t: 0/0
+        log: $ git tag v2 && git push --tags
+        why: A tag starts the release workflow.
+      - node: github
+        title: Release workflow
+        ok: 1
+        t: 0/0
+        log: Run release · tag v2
+        why: The steps below run in order.
+    blocks:
+      - id: build
+        name: Build image v2
+        code: "- run: docker build -t shop:v2 ."
+        log: ✓ shop:v2 built and pushed
+        why: The new version is packaged once.
+      - id: keep
+        name: Keep v1 running
+        code: "- run: deploy keep shop:v1"
+        log: ✓ v1 stays on 2 servers, ready to take traffic
+        why: With the old version still running, a rollback is a traffic switch, not a rebuild.
+        missing: Without v1 kept ready, a rollback means rebuilding and redeploying the old version while users see errors.
+      - id: canary
+        name: Send 5% to v2
+        code: "- run: deploy canary shop:v2 --traffic 5%"
+        log: ✓ v2 gets 5% of requests
+        why: Only one in twenty users sees v2. A bug now hurts a few people, not everyone.
+        needs:
+          - id: build
+            log: "Error: image shop:v2 not found"
+            why: Build the image before deploying it.
+        missing: Without a canary step, the first users to test v2 are all of them.
+      - id: watch
+        name: Watch errors for 10 minutes
+        code: "- run: deploy watch --max-error-rate 1% --for 10m"
+        log: ✓ error rate 0.2% · p95 latency 180 ms
+        why: Compare v2’s error rate and latency with v1’s. If they get worse, roll back automatically.
+        needs:
+          - id: canary
+            log: "Error: no canary traffic to measure"
+            why: Metrics only mean something once v2 has real traffic.
+        missing: A canary nobody watches is just a slow full rollout.
+      - id: rollout
+        name: Roll out to 100%
+        code: "- run: deploy promote shop:v2 --traffic 100%"
+        log: ✓ v2 serves all traffic
+        why: v2 proved itself on real users, so everyone gets it now.
+        needs:
+          - id: build
+            log: "Error: image shop:v2 not found"
+            why: Build the image before deploying it.
+          - id: watch
+            log: |-
+              ⚠ promoted without checking metrics
+              Error: 9% of checkouts failing on v2
+            why: v2 went to everyone without a check, and a bug that 5% would have shown now hits all users.
+    done:
+      title: Released
+      log: ✓ v2 live for everyone · v1 on standby
+      why: Small first, measured, then everyone, with a rollback one switch away.
+  - type: choice
+    label: Ticket
+    title: The Friday outage
+    body: "Mila, team lead: “Friday’s deploy took checkout down for 40 minutes. Management wants to ban deploys on Fridays.” What do you propose?"
+    choices:
+      - text: Ban deploys on Fridays
+        stars: 1
+        feedback: Bugs don’t care what day it is. Changes pile up, and Monday’s bigger deploy is riskier than Friday’s small one.
+        stats:
+          - label: Risk per deploy
+            value: higher
+            score: 25
+          - label: Time to recover
+            value: 40 min
+            score: 15
+        run:
+          target: prod
+          events:
+            - node: laptop
+              title: Monday deploy
+              ok: 1
+              t: 0:00
+              log: $ deploy shop:v3 (3 days of changes)
+              why: A bigger batch of changes goes out at once.
+            - node: prod
+              title: Checkout down
+              ok: 0
+              t: 0:05
+              log: "Error: 500s on /checkout for all users"
+              why: Same failure, different day, and more changes to search through.
+      - text: Deploy at 3 a.m. when traffic is low
+        stars: 2
+        feedback: Fewer users are affected, but the person who has to fix it is asleep, and the bug still reaches everyone who is awake.
+        stats:
+          - label: Risk per deploy
+            value: same
+            score: 45
+          - label: Time to recover
+            value: 60 min
+            score: 10
+        run:
+          target: prod
+          events:
+            - node: laptop
+              title: Night deploy
+              ok: 1
+              t: 3:00
+              log: $ deploy shop:v3
+              why: The deploy runs on a schedule.
+            - node: prod
+              title: Checkout down
+              ok: 0
+              t: 3:05
+              log: "Error: 500s on /checkout · on-call paged at 3:06"
+              why: Fewer users, but the fix waits for someone to wake up.
+      - text: Use canary deploys with automatic rollback when the error rate goes up
+        stars: 3
+        feedback: Any day is fine. A bad release reaches 5% of users for a few minutes, then traffic goes back to the old version automatically.
+        code: |-
+          deploy canary shop:v3 --traffic 5%
+          deploy watch --max-error-rate 1% --for 10m --on-fail rollback
+          deploy promote shop:v3
+        stats:
+          - label: Risk per deploy
+            value: 5% for minutes
+            score: 90
+          - label: Time to recover
+            value: 2 min, automatic
+            score: 95
+        run:
+          target: prod
+          events:
+            - node: laptop
+              title: Friday deploy
+              ok: 1
+              t: 0:00
+              log: $ deploy canary shop:v3 --traffic 5%
+              why: Only 5% of traffic goes to v3.
+            - node: github
+              title: Errors rise
+              ok: 2
+              t: 0:04
+              log: "⚠ v3 error rate 6% (v1: 0.2%)"
+              why: The watch step compares v3 with v1.
+            - node: prod
+              title: Automatic rollback
+              ok: 1
+              t: 0:05
+              log: ✓ 100% back on v2 · 0 users affected now
+              why: Traffic switched back in seconds. Production stays green.
+  - type: choice
+    label: Incident
+    title: Errors after the rollout
+    body: v2 went to 100% ten minutes ago. Now 9% of checkouts fail, and the bug isn’t obvious from the logs.
+    error: |-
+      Error: TypeError: Cannot read properties of undefined (reading 'currency')
+        at formatTotal (cart.ts:42)  · 9.1% of requests
+    choices:
+      - text: Restart all the servers
+        stars: 1
+        feedback: The bug is in v2’s code. Restarted servers run the same code and fail the same way.
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Restart
+              ok: 1
+              t: 0:00
+              log: $ deploy restart shop:v2
+              why: All servers restart.
+            - node: prod
+              title: Still failing
+              ok: 0
+              t: 0:03
+              log: "Error: 9.0% of checkouts failing"
+              why: Same code, same bug.
+      - text: "Fix it forward: find the bug and ship a hotfix as fast as possible"
+        stars: 2
+        feedback: It works if you find the bug quickly. But you’re debugging under pressure while customers keep failing to pay.
+        run:
+          target: prod
+          events:
+            - node: laptop
+              title: Debugging
+              ok: 2
+              t: 0:25
+              log: ⚠ 25 minutes to find the cause in formatTotal
+              why: Every minute, more checkouts fail.
+            - node: prod
+              title: Hotfix live
+              ok: 1
+              t: 0:40
+              log: ✓ v2.0.1 deployed · error rate back to 0.2%
+              why: Fixed, after 40 minutes of failed checkouts.
+      - text: Roll back to v1 with one switch, then fix the bug calmly
+        stars: 3
+        feedback: Roll back first, debug second. v1 was kept running, so users are fine within a minute and you can find the bug without pressure.
+        code: |-
+          $ deploy rollback shop --to v1
+          ✓ 100% of traffic on v1
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Rollback
+              ok: 1
+              t: 0:00
+              log: $ deploy rollback shop --to v1
+              why: Traffic switches back to the version that worked.
+            - node: prod
+              title: Checkout healthy
+              ok: 1
+              t: 0:01
+              log: ✓ error rate 0.2% · checkouts succeeding
+              why: Users are fine again in about a minute. Now fix v2 at your own pace.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What does a canary deploy do?
+        answers:
+          - Deploys to a test server only
+          - Sends a small share of real traffic to the new version first
+          - Deploys at night
+        correct: 1
+        why: A few users try the new version while you watch the metrics. If it misbehaves, only they were affected.
+      - q: Production breaks right after a deploy. What’s usually the first move?
+        answers:
+          - Debug the new code
+          - Roll back to the previous version
+          - Restart the servers
+        correct: 1
+        why: Rolling back restores service fast. Debug afterwards, without users waiting.
+      - q: Why keep the old version running during a rollout?
+        answers:
+          - To save money
+          - So rollback is a traffic switch, not a rebuild
+          - Because Docker requires it
+        correct: 1
+        why: If v1 is still running, going back takes seconds.
