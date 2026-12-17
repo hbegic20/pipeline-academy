@@ -2,7 +2,7 @@
 
 **Play it:** https://pipeline-course.vercel.app
 
-Learn how software systems work by watching them run in 3D. Two tracks so far: **DevOps** (playable: *CI with GitHub Actions*) and **AI engineering** (playable: *LLMs, tools and MCP*).
+Learn how software systems work by watching them run in 3D. Three tracks: **DevOps**, **React and Next.js** and **AI architecture**, with 35 playable lessons. Each lesson has five steps: watch it in 3D, build it yourself, solve a ticket, fix an incident, and a quiz that comes back for review.
 
 ## Run it
 
