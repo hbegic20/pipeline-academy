@@ -29,7 +29,7 @@ export function Ring({ value }: { value: number }) {
   return (
     <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
       <circle cx="32" cy="32" r="26" fill="none" stroke="var(--color-line)" strokeWidth="7" />
-      <circle cx="32" cy="32" r="26" fill="none" stroke="var(--color-ok)" strokeWidth="7" strokeLinecap="round" strokeDasharray={`${c * Math.min(1, value)} ${c}`} transform="rotate(-90 32 32)" />
+      {value > 0 && <circle cx="32" cy="32" r="26" fill="none" stroke="var(--color-ok)" strokeWidth="7" strokeLinecap="round" strokeDasharray={`${c * Math.min(1, value)} ${c}`} transform="rotate(-90 32 32)" />}
     </svg>
   );
 }

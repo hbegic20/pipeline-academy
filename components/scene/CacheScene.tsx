@@ -8,10 +8,10 @@ import { Bubble, C, Commit, Label, Pipe, Plinth, Stage, type SceneProps } from "
 
 type NodeId = "user" | "server" | "llm" | "db" | "docs" | "cache";
 const AT: Record<NodeId, [number, number, number]> = {
-  user: [-6.5, 0, 1], server: [-1.5, 0, 1], llm: [4, 0, 1], db: [-1.5, 0, -3.8], docs: [3.4, 0, -3.8], cache: [-1.5, 0, 5.4],
+  user: [-6.5, 0, 1], server: [-1.5, 0, 1], llm: [4, 0, 1], db: [-1.5, 0, -3.8], docs: [7.6, 0, -3.4], cache: [-1.5, 0, 5.4],
 };
 const NAMES: Record<NodeId, string> = { user: "User app", server: "Your server", llm: "LLM", db: "Vector DB", docs: "HR documents", cache: "Semantic cache" };
-const LABEL_Y: Record<NodeId, number> = { user: 2.7, server: 2.9, llm: 3.8, db: 2.6, docs: 1.4, cache: 2.6 };
+const LABEL_Y: Record<NodeId, number> = { user: 2.7, server: 2.9, llm: 3.8, db: 2.6, docs: 1.4, cache: 2.9 };
 const v = (k: NodeId, y = 0.55) => new THREE.Vector3(AT[k][0], y, AT[k][2]);
 
 function Phone() {

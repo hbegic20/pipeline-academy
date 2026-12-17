@@ -81,7 +81,7 @@ export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; n
         <div className="ml-auto hidden flex-1 gap-1.5 sm:flex sm:max-w-md">
           {lesson.steps.map((_, i) => <span key={i} className={`h-2 flex-1 rounded-full ${i < stepIdx ? "bg-ok" : i === stepIdx ? "bg-accent" : "bg-line"}`} />)}
         </div>
-        <span className="ml-auto rounded-full border border-line bg-surface px-3 py-1 text-[13px] font-semibold sm:ml-0">+{xp} XP</span>
+        <span className="ml-auto shrink-0 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1 text-[13px] font-semibold sm:ml-0">+{xp} XP</span>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -133,7 +133,7 @@ function ConceptStep({ step, demo, fullGates, play, run, shown, running, selecte
           </dl>
         </>
       )}
-      <button className={btn} onClick={next} disabled={running}>I get it</button>
+      <button className={btn} onClick={next}>I get it</button>
       {run && <Timeline events={run.events} shown={shown} selected={selected} onSelect={setSelected} />}
     </>
   );

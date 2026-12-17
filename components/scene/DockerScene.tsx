@@ -77,6 +77,10 @@ export default function DockerScene({ run, shown, onEvent, onDone, setup = {}, s
     });
   }, [layers.join(",")]);
   const top = stack.length ? stack[stack.length - 1].y + stack[stack.length - 1].h / 2 : 0.3;
+  const labelY = useMemo(() => {
+    let last = -Infinity;
+    return stack.map((l) => { last = Math.max(l.y, last + 0.55); return last; });
+  }, [stack]);
 
   const cPos = useMemo(() => Array.from({ length: containers }, (_, i) => [2.6 + (i % 3) * 2.1, i < 3 ? -0.4 : 1.6] as [number, number]), [containers]);
   const pos = useMemo(() => {
@@ -106,11 +110,11 @@ export default function DockerScene({ run, shown, onEvent, onDone, setup = {}, s
         const s = layerState(i);
         return (
           <group key={`lab-${l.id}-${i}`} position={[TOWER_X + 2.4, 0, 1.3]}>
-            <Label y={l.y} color={s === "cached" ? C.ok : s === "rebuilt" ? C.gold : s === "bad" ? C.bad : C.ink}>{LAYERS[l.id].name}{s === "cached" ? " ✓" : s === "rebuilt" ? " ↻" : s === "bad" ? " ✗" : ""}</Label>
+            <Label y={labelY[i]} color={s === "cached" ? C.ok : s === "rebuilt" ? C.gold : s === "bad" ? C.bad : C.ink}>{LAYERS[l.id].name}{s === "cached" ? " ✓" : s === "rebuilt" ? " ↻" : s === "bad" ? " ✗" : ""}</Label>
           </group>
         );
       })}
-      <group position={[TOWER_X, 0, 0]}><Label y={top + 0.7} color={C.gold}>{`Image shop:latest · ${imageMb(layers)} MB`}</Label></group>
+      <group position={[TOWER_X, 0, 0]}><Label y={Math.max(top, (labelY[labelY.length - 1] ?? 0) + 0.3) + 0.7} color={C.gold}>{`Image shop:latest · ${imageMb(layers)} MB`}</Label></group>
 
       <Pipe from={new THREE.Vector3(TOWER_X + 2.2, 0.3, 0)} to={new THREE.Vector3(1.3, 0.3, 0)} />
       <mesh position={[4.6, 0.15, 0.4]} receiveShadow><boxGeometry args={[6.8, 0.3, 4.6]} /><meshStandardMaterial color={C.plinth} /></mesh>

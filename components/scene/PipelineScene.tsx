@@ -23,7 +23,7 @@ export type SceneProps = {
 export function Label({ children, color = C.ink, y = 2.6 }: { children: React.ReactNode; color?: string; y?: number }) {
   return (
     <Html position={[0, y, 0]} center style={{ pointerEvents: "none" }}>
-      <span className="whitespace-nowrap rounded-md border border-line bg-bg/85 px-2 py-0.5 text-xs font-semibold" style={{ color }}>{children}</span>
+      <span className="whitespace-nowrap rounded-md border border-line bg-bg/85 px-1.5 py-px text-[10px] font-semibold sm:px-2 sm:py-0.5 sm:text-xs" style={{ color }}>{children}</span>
     </Html>
   );
 }
@@ -31,7 +31,7 @@ export function Label({ children, color = C.ink, y = 2.6 }: { children: React.Re
 export function Bubble({ text, bad, at }: { text: string; bad: boolean; at: [number, number, number] }) {
   return (
     <Html position={at} center style={{ pointerEvents: "none" }}>
-      <div className={`max-w-[230px] -translate-y-full rounded-xl px-2.5 py-2 text-[13px] leading-snug shadow-[0_6px_20px_rgba(0,0,0,0.5)] ${bad ? "bg-[#ffd9cf]" : "bg-ink"} text-bg`}>{text}</div>
+      <div className={`w-max max-w-[230px] -translate-y-full rounded-xl px-2.5 py-2 text-[13px] leading-snug shadow-[0_6px_20px_rgba(0,0,0,0.5)] ${bad ? "bg-[#ffd9cf]" : "bg-ink"} text-bg`}>{text}</div>
     </Html>
   );
 }
@@ -145,7 +145,7 @@ function CameraFit() {
   const { camera, size } = useThree();
   useEffect(() => {
     const aspect = size.width / Math.max(1, size.height);
-    const dist = Math.max(20, 28 / aspect);
+    const dist = Math.max(18, 24 / aspect);
     const dir = new THREE.Vector3(2, 10, 17).normalize();
     camera.position.copy(dir.multiplyScalar(dist)).add(new THREE.Vector3(0, 1, 0));
     camera.updateProjectionMatrix();

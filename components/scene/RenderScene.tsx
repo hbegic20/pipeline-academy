@@ -71,7 +71,7 @@ export default function RenderScene({ run, onEvent, onDone, setup = {}, say }: S
       const i = count[c.side]++;
       const bx = c.side === "c" ? X.browser : X.server;
       const by = c.side === "c" ? 3.3 : 3.5;
-      return { ...c, target: new THREE.Vector3(bx + ((i % 3) - 1) * 1.05, by + Math.floor(i / 3) * 0.95, 0.2) };
+      return { ...c, row: i % 2, target: new THREE.Vector3(bx + ((i % 3) - 1) * 1.6, by + Math.floor(i / 3) * 1.1, 0.2) };
     });
   }, [JSON.stringify(comps)]);
 
@@ -89,7 +89,7 @@ export default function RenderScene({ run, onEvent, onDone, setup = {}, say }: S
       {placed.map((c) => (
         <group key={c.id}>
           <Cube target={c.target} size={0.45 + Math.min(c.kb, 30) / 60} color={c.err ? C.bad : c.side === "c" ? C.gold : C.sky} err={c.err} />
-          <group position={[c.target.x, c.target.y + 0.55, c.target.z]}><Label y={0} color={c.err ? C.bad : c.side === "c" ? C.gold : C.sky}>{`<${c.id}>`}</Label></group>
+          <group position={[c.target.x, c.target.y + 0.55 + c.row * 0.4, c.target.z]}><Label y={0} color={c.err ? C.bad : c.side === "c" ? C.gold : C.sky}>{`<${c.id}>`}</Label></group>
         </group>
       ))}
       {say && <Bubble text={say.text} bad={say.bad} at={[X.browser, anyClient ? 5.2 : 4, 0]} />}
