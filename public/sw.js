@@ -1,10 +1,23 @@
-const VERSION = "v1";
+const VERSION = "v3";
 const PAGES = `pages-${VERSION}`;
 const ASSETS = `assets-${VERSION}`;
 const CORE = ["/", "/start", "/review", "/progress", "/notebook", "/profile", "/tracks/devops", "/tracks/next", "/tracks/ai"];
 
+async function precache() {
+  const pages = await caches.open(PAGES);
+  await pages.addAll(CORE);
+  const assets = new Set();
+  for (const path of CORE) {
+    const res = await pages.match(path);
+    const html = res ? await res.text() : "";
+    for (const m of html.matchAll(/\/_next\/static\/[^"'\s)]+/g)) assets.add(m[0]);
+  }
+  const cache = await caches.open(ASSETS);
+  await Promise.all([...assets].map((u) => cache.add(u).catch(() => {})));
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(PAGES).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
+  event.waitUntil(precache().then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -13,6 +26,15 @@ self.addEventListener("activate", (event) => {
       .then((keys) => Promise.all(keys.filter((k) => k !== PAGES && k !== ASSETS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "cache") return;
+  const { page, urls } = event.data;
+  event.waitUntil(Promise.all([
+    caches.open(PAGES).then((c) => c.add(page)).catch(() => {}),
+    caches.open(ASSETS).then((c) => Promise.all(urls.filter((u) => !u.includes("/api/")).map((u) => c.add(u).catch(() => {})))),
+  ]));
 });
 
 self.addEventListener("fetch", (event) => {

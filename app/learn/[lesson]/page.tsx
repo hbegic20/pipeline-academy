@@ -18,5 +18,5 @@ export default async function LessonPage({ params }: { params: Promise<{ lesson:
   const all = await listLessons();
   const next = nextPlayable(lesson.id, new Set(all.map((l) => l.id)));
   const nextLesson = next ? { id: next.id, title: all.find((l) => l.id === next.id)!.title } : null;
-  return <LessonPlayer lesson={lesson} nextLesson={nextLesson} />;
+  return <LessonPlayer lesson={lesson} nextLesson={nextLesson} explainEnabled={!!process.env.ANTHROPIC_API_KEY} />;
 }

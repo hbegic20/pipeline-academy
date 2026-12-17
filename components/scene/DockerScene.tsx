@@ -8,6 +8,8 @@ import { imageMb, LAYERS, type LayerId } from "@/lib/simulators/docker";
 import { Bubble, C, Commit, Label, Pipe, Stage, type SceneProps } from "./PipelineScene";
 
 const TOWER_X = -4.5;
+const MAX_LAYERS = 10;
+const MAX_CONTAINERS = 3;
 const layerHeight = (mb: number) => 0.22 + mb / 420;
 
 function Layer({ y, h, color, state, delay }: { y: number; h: number; color: string; state: "idle" | "cached" | "rebuilt" | "bad"; delay: number }) {
@@ -106,11 +108,12 @@ export default function DockerScene({ run, shown, onEvent, onDone, setup = {}, s
     <Stage>
       <mesh position={[TOWER_X, 0.15, 0]} receiveShadow><cylinderGeometry args={[2, 2.1, 0.3, 40]} /><meshStandardMaterial color={C.plinth} /></mesh>
       {stack.map((l, i) => <Layer key={`${l.id}-${i}`} y={l.y} h={l.h} color={LAYERS[l.id].color} state={layerState(i)} delay={i * 0.12} />)}
-      {stack.map((l, i) => {
-        const s = layerState(i);
+      {Array.from({ length: MAX_LAYERS }, (_, i) => {
+        const l = stack[i];
+        const s = l ? layerState(i) : "idle";
         return (
-          <group key={`lab-${l.id}-${i}`} position={[TOWER_X + 2.4, 0, 1.3]}>
-            <Label y={labelY[i]} color={s === "cached" ? C.ok : s === "rebuilt" ? C.gold : s === "bad" ? C.bad : C.ink}>{LAYERS[l.id].name}{s === "cached" ? " ✓" : s === "rebuilt" ? " ↻" : s === "bad" ? " ✗" : ""}</Label>
+          <group key={`lab-${i}`} position={[TOWER_X + 2.4, 0, 1.3]}>
+            <Label hidden={!l} y={labelY[i] ?? 0} color={s === "cached" ? C.ok : s === "rebuilt" ? C.gold : s === "bad" ? C.bad : C.ink}>{l ? `${LAYERS[l.id].name}${s === "cached" ? " ✓" : s === "rebuilt" ? " ↻" : s === "bad" ? " ✗" : ""}` : ""}</Label>
           </group>
         );
       })}
@@ -122,16 +125,16 @@ export default function DockerScene({ run, shown, onEvent, onDone, setup = {}, s
       {cPos.map(([x, z], i) => (
         <group key={`c-${i}-${fat}`}>
           <Container x={x} z={z} color={[C.bad, C.sky, C.gold][i % 3]} fat={fat} delay={0.4 + i * 0.3} />
-          <group position={[x, 0, z]}><Label y={1.85}>{`container ${i + 1}${fat ? " + Postgres" : ""}`}</Label></group>
         </group>
       ))}
-      {withDb && (
-        <group position={[6.6, 0.3, -2.2]}>
-          <Database />
-          <Label y={2.3}>db container (Postgres)</Label>
-        </group>
-      )}
-      {say && <Bubble text={say.text} bad={say.bad} at={bubbleAt} />}
+      {Array.from({ length: MAX_CONTAINERS }, (_, i) => (
+        <group key={`clab-${i}`} position={[cPos[i]?.[0] ?? 0, 0, cPos[i]?.[1] ?? 0]}><Label hidden={!cPos[i]} y={1.85}>{`container ${i + 1}${fat ? " + Postgres" : ""}`}</Label></group>
+      ))}
+      <group position={[6.6, 0.3, -2.2]}>
+        {withDb && <Database />}
+        <Label hidden={!withDb} y={2.3}>db container (Postgres)</Label>
+      </group>
+      <Bubble say={say} at={bubbleAt} />
       <Commit run={run} pos={pos} onEvent={onEvent} onDone={onDone} />
     </Stage>
   );

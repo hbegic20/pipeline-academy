@@ -1,0 +1,299 @@
+id: use-cache
+track: next
+kind: render
+title: Caching with “use cache”
+summary: Cache Components, revalidate, tags.
+minutes: 8
+xp: 150
+notebook: '"use cache" on a function or component caches its result. cacheLife sets how long, cacheTag names it, and updateTag/revalidateTag refresh it after a write. Never cache per-user data in a shared cache.'
+explain:
+  question: How does a cached product list stay fresh after an admin changes a price?
+  ideas:
+    - The cached function is tagged, for example with “products”
+    - After the write, the code calls revalidateTag or updateTag for that tag
+    - The next request renders fresh data and caches it again, instead of waiting for the time limit
+skills:
+  - Cache a data function with “use cache”
+  - Set how long it stays fresh with cacheLife
+  - Refresh cached data after a write with tags
+  - Spot data that must never be cached
+links:
+  - title: "Next.js docs: Caching and revalidating"
+    url: https://nextjs.org/docs/app/getting-started/caching-and-revalidating
+steps:
+  - type: concept
+    title: Compute once, reuse many times
+    body: Most pages show the same data to everyone for a while. Mark a function or component with "use cache" and Next.js stores its result. cacheLife says how long it stays fresh, and cacheTag gives it a name so you can refresh it the moment the data changes.
+    code: |-
+      async function getProducts() {
+        "use cache"
+        cacheLife("hours")
+        cacheTag("products")
+        return db.product.findMany()
+      }
+    terms:
+      - term: '"use cache"'
+        meaning: Caches a function’s or component’s result.
+      - term: cacheLife
+        meaning: How long a cached result counts as fresh.
+      - term: cacheTag
+        meaning: A name for cached data so you can refresh it.
+      - term: revalidateTag
+        meaning: Marks tagged data as stale after a change.
+  - type: build
+    title: Cache the product list
+    body: The product list is read 50,000 times a day and changes a few times a week. Order the steps so it’s cached and still updates as soon as an admin saves a change.
+    start:
+      - fetch
+      - cache
+      - save
+    goal: Products are cached, tagged, and refreshed right after an admin saves.
+    setup: &a1
+      components:
+        - id: ProductPage
+          side: s
+          kb: 6
+        - id: ProductList
+          side: s
+          kb: 24
+    predict: "Before you run it: will customers see the new price right after it’s saved?"
+    intro:
+      - node: browser
+        title: Customer visits
+        ok: 1
+        t: 0/0
+        log: GET /products
+        why: One of 50,000 daily visits.
+    done:
+      node: browser
+      title: Fast and fresh
+      log: ✓ cache hit in 4 ms · new price visible right after saving
+      why: Cached for speed, refreshed on change instead of on a timer.
+    blocks:
+      - id: fetch
+        name: Write getProducts()
+        node: db
+        code: |-
+          async function getProducts() {
+            return db.product.findMany()
+          }
+        log: ✓ 24 products · 120 ms
+        why: The plain query.
+      - id: cache
+        name: Add "use cache" and cacheLife
+        node: server
+        code: |2-
+            "use cache"
+            cacheLife("hours")
+        log: ✓ cache hit · 4 ms
+        why: The result is reused for every visitor.
+        needs:
+          - id: fetch
+            log: 'Error: "use cache" has no function to cache'
+            why: It goes at the top of the function.
+      - id: tag
+        name: Tag it as products
+        node: server
+        code: '  cacheTag("products")'
+        log: ✓ tagged products
+        why: A tag lets you refresh this data on purpose.
+        needs:
+          - id: cache
+            log: 'Error: cacheTag() can only be used inside "use cache"'
+            why: Tag the cached function.
+        missing: Nothing can refresh the cache, so new prices show only when it expires in hours.
+      - id: save
+        name: Admin saves a new price
+        node: db
+        code: "await db.product.update({ where: { id }, data: { price } })"
+        log: ✓ trail shoes now €89
+        why: The data changed.
+        needs:
+          - id: fetch
+            log: "Error: nothing to update"
+            why: Write the data layer first.
+      - id: refresh
+        name: Refresh the tag after saving
+        node: server
+        code: updateTag("products")
+        log: ✓ products cache refreshed
+        why: The next visitor gets fresh data, then it’s cached again.
+        needs:
+          - id: tag
+            log: "Error: no cache entries tagged products"
+            why: Tag the cached function before you refresh the tag.
+          - id: save
+            log: |-
+              ⚠ refreshed before the change
+              Error: cache filled again with the old price
+            why: Refresh after the write.
+  - type: choice
+    label: Ticket
+    title: The slow, expensive product page
+    body: "Ops: “The product list query runs 50,000 times a day, and the database is at 90% CPU.” Products change a few times a week."
+    setup: *a1
+    choices:
+      - text: Cache getProducts with "use cache", tag it, and refresh the tag when an admin saves
+        stars: 3
+        feedback: Almost every request is a cache hit, and changes still show up immediately.
+        say: 4 ms per visit, fresh after edits.
+        code: |-
+          async function getProducts() {
+            "use cache"
+            cacheLife("days")
+            cacheTag("products")
+            return db.product.findMany()
+          }
+        stats:
+          - label: Database load
+            value: −99%
+            score: 95
+          - label: Freshness
+            value: instant on change
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Cache hit
+              ok: 1
+              t: 0.004s
+              log: ✓ products from cache
+              why: No database query.
+            - node: browser
+              title: Page
+              ok: 1
+              t: 0.1s
+              log: ✓ rendered
+              why: Fast.
+      - text: Cache it for a week without tags
+        stars: 2
+        feedback: The database is fine now, but a price change can take a week to appear.
+        say: Fast. Old prices for days.
+        stats:
+          - label: Database load
+            value: −99%
+            score: 95
+          - label: Freshness
+            value: up to 7 days old
+            score: 15
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: After a price change
+              ok: 2
+              t: 2d
+              log: ⚠ still showing €99 (now €89)
+              why: Nothing refreshes it.
+      - text: Buy a bigger database
+        stars: 1
+        feedback: You pay more to run the same identical query 50,000 times a day.
+        say: Same query, bigger bill.
+        stats:
+          - label: Database load
+            value: same queries
+            score: 30
+          - label: Cost
+            value: +€400/month
+            score: 10
+        run:
+          setup: {}
+          events:
+            - node: db
+              title: Bigger database
+              ok: 2
+              t: 0.1s
+              log: ⚠ 50,000 identical queries a day
+              why: The waste is still there.
+  - type: choice
+    label: Incident
+    title: Someone else’s cart
+    body: A customer opened their cart and saw another person’s items and address. The cart component was recently marked "use cache".
+    error: |-
+      user 88 → GET /cart
+        rendered cart of user 41 (cached 3 min ago)
+    setup:
+      components:
+        - id: CartPage
+          side: s
+          kb: 6
+        - id: CartItems
+          side: s
+          kb: 8
+    choices:
+      - text: Remove "use cache" from the cart; per-user data is rendered fresh for each request
+        stars: 3
+        feedback: A shared cache must never hold personal data. The cart depends on who is asking, so it isn’t cached.
+        say: Each user sees their own cart.
+        code: |-
+          async function Cart() {
+            const user = await auth()
+            const items = await getCart(user.id)
+            return <CartItems items={items} />
+          }
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Per-request render
+              ok: 1
+              t: 0.1s
+              log: ✓ cart for user 88
+              why: Rendered for the person asking.
+            - node: browser
+              title: Cart
+              ok: 1
+              t: 0.2s
+              log: ✓ their own items
+              why: Fixed.
+      - text: Shorten the cache to 10 seconds
+        stars: 1
+        feedback: For 10 seconds at a time, customers still see each other’s carts.
+        say: Still someone else’s cart, sometimes.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Within 10 s
+              ok: 0
+              t: 0.1s
+              log: "Error: user 88 sees user 52’s cart"
+              why: Shorter isn’t safe.
+      - text: Clear the whole cache every time anyone changes their cart
+        stars: 2
+        feedback: It shrinks the window, but two requests close together still leak, and you throw away everyone else’s cached pages.
+        say: Leaks less, still leaks.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Close timing
+              ok: 2
+              t: 0.05s
+              log: ⚠ rare leaks · product pages uncached too
+              why: Wrong tool for per-user data.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What does cacheTag("products") let you do?
+        answers:
+          - Make the query faster
+          - Refresh that cached data on purpose after a change
+          - Hide products
+        correct: 1
+        why: Tags give cached data a name you can revalidate.
+      - q: Which data should never go in a shared cache?
+        answers:
+          - The product list
+          - A user’s cart or account details
+          - Blog posts
+        correct: 1
+        why: Per-user data cached for everyone leaks between users.
+      - q: An admin saved a new price. When do you refresh the tag?
+        answers:
+          - Before saving
+          - After the write succeeds
+          - Never
+        correct: 1
+        why: Refreshing before the write caches the old value again.

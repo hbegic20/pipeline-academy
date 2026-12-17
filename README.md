@@ -71,3 +71,5 @@ A lesson needing a new kind of 3D scene (Docker image tower, cache) gets a new `
 - Review (spaced repetition) and progress screens from the designs
 
 The AI lessons link to the free Anthropic Academy courses (academy.claude.com) for depth. Academy content may be linked but not copied or rehosted, so lesson text here is our own.
+
+Explain it back (Claude checks the learner's own explanation) only appears when `ANTHROPIC_API_KEY` is set on the server at build time. Without it the step is skipped.

@@ -1,0 +1,321 @@
+id: streaming-suspense
+track: next
+kind: render
+title: Streaming and Suspense
+summary: Show parts of the page early.
+minutes: 8
+xp: 150
+notebook: Don’t await slow data at the top of the page. Render the fast part, wrap the slow part in <Suspense fallback>, and Next.js streams it in when ready. Each boundary waits only for its own data.
+explain:
+  question: How does Suspense let the product page show before the slow reviews are ready?
+  ideas:
+    - The slow component is wrapped in a Suspense boundary with a fallback
+    - The server sends the rest of the page right away and the fallback in place of the slow part
+    - When the slow data is ready, its HTML is streamed in and replaces the fallback
+skills:
+  - Stream a page in parts with Suspense
+  - Choose where to put Suspense boundaries
+  - Avoid awaiting slow data at the top of a page
+  - Give each boundary a useful fallback
+links:
+  - title: "Next.js docs: Streaming"
+    url: https://nextjs.org/docs/app/guides/streaming
+steps:
+  - type: concept
+    title: Send what’s ready, stream the rest
+    body: Without streaming, the page waits for its slowest query. With Suspense, the server sends the fast parts immediately with a placeholder for the slow part, then streams the slow part’s HTML into the same response when it’s ready.
+    code: |-
+      export default function Page() {
+        return (
+          <>
+            <ProductInfo />
+            <Suspense fallback={<ReviewsSkeleton />}>
+              <Reviews />
+            </Suspense>
+          </>
+        )
+      }
+    terms:
+      - term: Streaming
+        meaning: Sending HTML in pieces over one response as each part is ready.
+      - term: Suspense
+        meaning: A boundary that shows a fallback until its children are ready.
+      - term: Fallback
+        meaning: What shows while the slow part loads, like a skeleton.
+      - term: TTFB
+        meaning: "Time to first byte: how soon the browser gets anything."
+  - type: build
+    title: Stream the slow reviews
+    body: Product info loads in 100 ms, reviews take 2 seconds. Order the page so the product shows at once and reviews stream in.
+    start:
+      - await
+      - info
+      - reviews
+    goal: The product shows in about 100 ms and reviews stream in behind a skeleton.
+    setup: &a1
+      components:
+        - id: ProductPage
+          side: s
+          kb: 6
+        - id: ProductInfo
+          side: s
+          kb: 10
+        - id: Reviews
+          side: s
+          kb: 18
+    predict: "Before you run it: will the product show before the reviews are ready?"
+    intro:
+      - node: browser
+        title: Open product
+        ok: 1
+        t: 0/0
+        log: GET /products/trail-shoes
+        why: A customer opens a product.
+    done:
+      node: browser
+      title: Streamed
+      log: ✓ product at 0.1 s · reviews streamed in at 2.0 s
+      why: Nothing fast waited for something slow.
+    blocks:
+      - id: info
+        name: Render ProductInfo
+        node: server
+        code: <ProductInfo id={id} />
+        log: ✓ product info ready in 100 ms
+        why: The fast part renders first.
+      - id: boundary
+        name: Wrap Reviews in Suspense
+        node: server
+        code: <Suspense fallback={<ReviewsSkeleton />}>
+        log: ✓ fallback sent with the first HTML
+        why: The boundary lets the page finish without the reviews.
+        missing: Without a boundary, the whole page waits 2 s for the reviews.
+      - id: reviews
+        name: Render Reviews inside it
+        node: db
+        code: |2-
+            <Reviews id={id} />
+          </Suspense>
+        log: ✓ reviews streamed in after 2.0 s
+        why: Reviews fetch their own data and stream when ready.
+        needs:
+          - id: boundary
+            log: |-
+              ⚠ no Suspense boundary
+              Error: first paint after 2.0 s
+            why: Wrap the slow part so the rest isn’t blocked.
+      - id: await
+        name: Don’t await reviews at the top of the page
+        node: server
+        code: "// no: const reviews = await getReviews(id)"
+        log: ✓ page starts rendering immediately
+        why: Awaiting at the top blocks everything below it, Suspense or not.
+        needs:
+          - id: info
+            log: |-
+              Error: page awaited getReviews() before rendering anything
+              first paint after 2.0 s
+            why: Let the Reviews component fetch its own data inside the boundary.
+  - type: choice
+    label: Ticket
+    title: The dashboard waits for its slowest chart
+    body: "Nina, ops: “The dashboard takes 6 seconds because the revenue chart query is slow. The other four cards are ready in 200 ms.”"
+    setup:
+      components:
+        - id: Dashboard
+          side: s
+          kb: 6
+        - id: StatCards
+          side: s
+          kb: 12
+        - id: RevenueChart
+          side: s
+          kb: 30
+    choices:
+      - text: Wrap the revenue chart in its own Suspense boundary with a skeleton
+        stars: 3
+        feedback: The four cards appear in 200 ms and the chart streams in when it’s ready. One slow query no longer holds up everything.
+        say: Cards at 0.2 s, chart at 6 s.
+        code: |-
+          <StatCards />
+          <Suspense fallback={<ChartSkeleton />}>
+            <RevenueChart />
+          </Suspense>
+        stats:
+          - label: First paint
+            value: 0.2 s
+            score: 95
+          - label: Chart
+            value: 6 s, streamed
+            score: 60
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Cards
+              ok: 1
+              t: 0.2s
+              log: ✓ 4 stat cards + chart skeleton
+              why: Fast parts first.
+            - node: db
+              title: Revenue query
+              ok: 1
+              t: 6.0s
+              log: ✓ 12 months of revenue
+              why: Still slow, but not blocking.
+            - node: browser
+              title: Chart streams in
+              ok: 1
+              t: 6.0s
+              log: ✓ chart replaces skeleton
+              why: Done.
+      - text: Show a full-page spinner until everything has loaded
+        stars: 1
+        feedback: Users still wait 6 seconds for anything at all, now while looking at a spinner.
+        say: Spinner for 6 seconds.
+        stats:
+          - label: First paint
+            value: 6 s
+            score: 10
+          - label: Chart
+            value: 6 s
+            score: 50
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Spinner
+              ok: 2
+              t: 0.1s
+              log: ⚠ spinner
+              why: Nothing useful.
+            - node: browser
+              title: Everything
+              ok: 0
+              t: 6.0s
+              log: "Error: first useful content after 6 s"
+              why: Same wait.
+      - text: Remove the revenue chart from the dashboard
+        stars: 2
+        feedback: Fast, but the team lost the chart they needed. Streaming keeps both.
+        say: Fast. No revenue chart.
+        stats:
+          - label: First paint
+            value: 0.2 s
+            score: 95
+          - label: Chart
+            value: gone
+            score: 5
+        run:
+          setup:
+            components:
+              - id: Dashboard
+                side: s
+                kb: 6
+              - id: StatCards
+                side: s
+                kb: 12
+          events:
+            - node: browser
+              title: Cards
+              ok: 1
+              t: 0.2s
+              log: ✓ cards
+              why: Fast.
+            - node: browser
+              title: Chart
+              ok: 0
+              t: 0.2s
+              log: "Error: revenue chart removed"
+              why: Feature lost.
+  - type: choice
+    label: Incident
+    title: Suspense, but still slow
+    body: A teammate added Suspense around Reviews, but the product page still shows nothing for 2 seconds.
+    error: |-
+      export default async function Page({ params }) {
+        const reviews = await getReviews(params.id)   // 2.0 s
+        return (<><ProductInfo /><Suspense fallback={<Skeleton />}><Reviews reviews={reviews} /></Suspense></>)
+      }
+    setup: *a1
+    choices:
+      - text: Move the fetch into the Reviews component so it awaits inside the boundary
+        stars: 3
+        feedback: The page awaited reviews before rendering anything, so the boundary never had a chance. Fetching inside Reviews lets the rest stream immediately.
+        say: Product at 0.1 s, reviews at 2 s.
+        code: |-
+          async function Reviews({ id }: { id: string }) {
+            const reviews = await getReviews(id)
+            return <ReviewList reviews={reviews} />
+          }
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Product
+              ok: 1
+              t: 0.1s
+              log: ✓ ProductInfo + skeleton
+              why: Nothing blocks the page now.
+            - node: browser
+              title: Reviews stream in
+              ok: 1
+              t: 2.0s
+              log: ✓ reviews
+              why: Inside the boundary.
+      - text: Add a second Suspense boundary around the whole page
+        stars: 2
+        feedback: It shows a page-wide fallback sooner, but the product itself still waits for the reviews.
+        say: Fallback first, product still at 2 s.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Page fallback
+              ok: 2
+              t: 0.1s
+              log: ⚠ whole-page skeleton
+              why: Not the product.
+            - node: browser
+              title: Product
+              ok: 2
+              t: 2.0s
+              log: ⚠ product and reviews together
+              why: Still blocked.
+      - text: Make getReviews faster by fetching only 3 reviews
+        stars: 2
+        feedback: It helps a little, but the real problem is the await at the top of the page. Any slow query there still blocks everything.
+        say: 1.5 s instead of 2 s.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Product
+              ok: 2
+              t: 1.5s
+              log: ⚠ first paint 1.5 s
+              why: Still waiting on reviews.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What does a Suspense boundary do on the server?
+        answers:
+          - Caches the component
+          - Sends a fallback first and streams the component when it’s ready
+          - Runs the component in the browser
+        correct: 1
+        why: The rest of the page isn’t blocked by what’s inside.
+      - q: A page awaits slow data before returning any JSX. What happens to Suspense boundaries below?
+        answers:
+          - They still stream
+          - Nothing renders until the await finishes
+          - The data is cached
+        correct: 1
+        why: Awaiting at the top blocks the whole page.
+      - q: Where should a Suspense boundary go?
+        answers:
+          - Around the whole app
+          - Around the slow part, as close to it as makes sense
+          - Inside every component
+        correct: 1
+        why: Wrap just the slow part so everything else can show.

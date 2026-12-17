@@ -26,7 +26,7 @@ const ghost = "flex min-h-[50px] w-full items-center justify-center rounded-2xl 
 
 type NextLesson = { id: string; title: string } | null;
 
-export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; nextLesson: NextLesson }) {
+export default function LessonPlayer({ lesson, nextLesson, explainEnabled }: { lesson: Lesson; nextLesson: NextLesson; explainEnabled: boolean }) {
   const sim = useMemo(() => simFor(lesson), [lesson]);
   const Scene = SCENES[lesson.kind];
   const demo = useMemo(() => demoOf(lesson), [lesson]);
@@ -94,7 +94,7 @@ export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; n
           {step.type === "explore" && lesson.kind === "render" && <RenderExplore key={stepIdx} step={step} {...ctx} />}
           {step.type === "explore" && lesson.kind === "cache" && <CacheExplore key={stepIdx} step={step} {...ctx} />}
           {step.type === "choice" && <ChoiceStep key={stepIdx} step={step} {...ctx} />}
-          {step.type === "quiz" && <QuizStep key={stepIdx} step={step} lesson={lesson} nextLesson={nextLesson} firstPicks={firstPicks.current} {...ctx} />}
+          {step.type === "quiz" && <QuizStep key={stepIdx} step={step} lesson={lesson} nextLesson={nextLesson} explainEnabled={explainEnabled} firstPicks={firstPicks.current} {...ctx} />}
         </aside>
       </div>
     </div>
@@ -235,13 +235,13 @@ function ChoiceStep({ step, fullGates, recordPick, play, reset, setSay, running,
   );
 }
 
-function QuizStep({ step, lesson, nextLesson, firstPicks, addXp }: Ctx & { step: Extract<Step, { type: "quiz" }>; lesson: Lesson; nextLesson: NextLesson; firstPicks: Record<number, number> }) {
+function QuizStep({ step, lesson, nextLesson, explainEnabled, firstPicks, addXp }: Ctx & { step: Extract<Step, { type: "quiz" }>; lesson: Lesson; nextLesson: NextLesson; explainEnabled: boolean; firstPicks: Record<number, number> }) {
   const completeLesson = useProgress((s) => s.completeLesson);
   const [qi, setQi] = useState(0);
   const [answer, setAnswer] = useState<number | null>(null);
   const [results, setResults] = useState<QuizResult[]>([]);
   const [gained, setGained] = useState<number | null>(null);
-  const [explained, setExplained] = useState(!lesson.explain);
+  const [explained, setExplained] = useState(!lesson.explain || !explainEnabled);
   const finished = qi >= step.questions.length;
   const stars = Math.min(3, 1 + Object.values(firstPicks).filter((x) => x === 3).length);
 

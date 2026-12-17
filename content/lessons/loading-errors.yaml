@@ -1,0 +1,330 @@
+id: loading-errors
+track: next
+kind: render
+title: Loading and errors
+summary: loading.tsx, error.tsx and not-found.
+minutes: 7
+xp: 150
+notebook: loading.tsx shows instantly while the page loads. error.tsx (a Client Component with reset) catches errors in its segment. notFound() + not-found.tsx for missing records. Put them in the segment they protect.
+explain:
+  question: What do loading.tsx and error.tsx do, and why put them in the route folder they protect?
+  ideas:
+    - loading.tsx shows a fallback right away while the page’s data loads
+    - error.tsx catches errors in that segment and offers a way to retry
+    - Placing them per segment keeps the rest of the layout working when one part is slow or fails
+skills:
+  - Show an instant loading state with loading.tsx
+  - Catch errors in one route segment with error.tsx
+  - Return a real 404 with notFound() and not-found.tsx
+  - Keep the layout working when one page fails
+links:
+  - title: "Next.js docs: Error handling"
+    url: https://nextjs.org/docs/app/getting-started/error-handling
+steps:
+  - type: concept
+    title: Files that handle the unhappy paths
+    body: Next.js has special files for when things are slow or go wrong. loading.tsx is shown immediately while a page’s data loads. error.tsx replaces a segment that throws, keeping the rest of the layout usable. not-found.tsx is shown when you call notFound(), with a real 404 status.
+    code: |-
+      app/orders/
+        page.tsx        // the page
+        loading.tsx     // shown while page.tsx loads
+        error.tsx       // shown if it throws ("use client")
+        [id]/not-found.tsx
+    terms:
+      - term: loading.tsx
+        meaning: An instant fallback while the segment’s data loads.
+      - term: error.tsx
+        meaning: A Client Component that replaces a segment when it throws.
+      - term: reset()
+        meaning: Function error.tsx gets to retry rendering the segment.
+      - term: notFound()
+        meaning: Stops rendering and shows not-found.tsx with a 404.
+  - type: build
+    title: Make the orders page resilient
+    body: The orders page loads slowly and sometimes the orders API fails. Order the setup so users always see something useful.
+    start:
+      - page
+      - error
+    goal: Users see a loading state at once, a retry on errors, and a 404 for missing orders, while the layout keeps working.
+    setup: &a1
+      components:
+        - id: OrdersPage
+          side: s
+          kb: 6
+        - id: OrderList
+          side: s
+          kb: 20
+    predict: "Before you run it: will users always see something useful?"
+    intro:
+      - node: browser
+        title: Open /orders
+        ok: 1
+        t: 0/0
+        log: GET /orders
+        why: A customer opens their orders.
+    done:
+      node: browser
+      title: Resilient page
+      log: ✓ instant skeleton · retry on failure · 404 for unknown orders
+      why: Every path, slow, failing or missing, shows something useful.
+    blocks:
+      - id: page
+        name: Fetch orders in page.tsx
+        node: server
+        code: |-
+          export default async function Orders() {
+            const orders = await getOrders()
+            return <OrderList orders={orders} />
+          }
+        log: ✓ orders loaded in 1.8 s
+        why: The page itself, unchanged.
+      - id: loading
+        name: Add loading.tsx
+        node: browser
+        code: |-
+          export default function Loading() {
+            return <OrdersSkeleton />
+          }
+        log: ✓ skeleton shown after 50 ms
+        why: Next.js wraps the page in Suspense and streams this immediately.
+        needs:
+          - id: page
+            log: "Error: loading.tsx has no page to wait for"
+            why: It belongs next to the page it covers.
+        missing: Users stare at the old page for 1.8 s, unsure whether the click worked.
+      - id: error
+        name: Add error.tsx with a retry
+        node: browser
+        code: |-
+          "use client"
+          export default function Error({ reset }: { reset: () => void }) {
+            return <button onClick={() => reset()}>Try again</button>
+          }
+        log: ✓ API failure → “Couldn’t load orders. Try again”
+        why: Only this segment is replaced; the header and navigation still work.
+        needs:
+          - id: page
+            log: "Error: nothing to catch yet"
+            why: Add it next to the page it protects.
+        missing: When the API fails, the whole app shows a crash screen.
+      - id: notfound
+        name: Call notFound() for unknown ids
+        node: server
+        code: |-
+          const order = await getOrder(id)
+          if (!order) notFound()
+        log: ✓ /orders/999 → 404 with not-found.tsx
+        why: A missing record is a 404, not a crash or an empty page.
+        needs:
+          - id: page
+            log: "Error: no page to check ids in"
+            why: notFound() is called from the page.
+        missing: Unknown order ids show a crash or a blank page with status 200.
+  - type: choice
+    label: Ticket
+    title: “Did my click do anything?”
+    body: "Lea, product: “Users click Orders and nothing happens for two seconds, so they click again.” How do you fix it?"
+    setup: *a1
+    choices:
+      - text: Add loading.tsx with a skeleton of the orders list
+        stars: 3
+        feedback: The skeleton appears immediately, so users know the page is coming. The data streams in when it’s ready.
+        say: Skeleton at once, orders after 1.8 s.
+        code: |-
+          // app/orders/loading.tsx
+          export default function Loading() {
+            return <OrdersSkeleton rows={5} />
+          }
+        stats:
+          - label: Feedback
+            value: instant
+            score: 95
+          - label: Effort
+            value: one file
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Click
+              ok: 1
+              t: 0.00s
+              log: navigate /orders
+              why: Same click.
+            - node: browser
+              title: Skeleton
+              ok: 1
+              t: 0.05s
+              log: ✓ loading.tsx rendered
+              why: Immediate feedback.
+            - node: db
+              title: Orders
+              ok: 1
+              t: 1.80s
+              log: ✓ 12 orders
+              why: Data arrives.
+            - node: browser
+              title: Page
+              ok: 1
+              t: 1.85s
+              log: ✓ orders replace the skeleton
+              why: Smooth.
+      - text: Turn the page into a Client Component with a useState spinner
+        stars: 1
+        feedback: Now the page needs its JavaScript before it can even show the spinner, and data fetching moved to the browser.
+        say: Spinner after JS loads… then orders.
+        stats:
+          - label: Feedback
+            value: after JS loads
+            score: 40
+          - label: Effort
+            value: rewrite
+            score: 20
+        run:
+          setup:
+            components:
+              - id: OrdersPage
+                side: c
+                kb: 6
+              - id: OrderList
+                side: c
+                kb: 20
+          events:
+            - node: browser
+              title: Download JavaScript
+              ok: 2
+              t: 0.70s
+              log: ⚠ 66 KB before the spinner shows
+              why: Slower feedback, more code.
+            - node: browser
+              title: Orders
+              ok: 2
+              t: 2.50s
+              log: ⚠ fetched from the browser
+              why: Slower overall.
+      - text: Disable the Orders link after the first click
+        stars: 2
+        feedback: It stops double clicks, but users still see nothing for two seconds and wonder whether it worked.
+        say: No double clicks, still no feedback.
+        stats:
+          - label: Feedback
+            value: none
+            score: 20
+          - label: Effort
+            value: small
+            score: 85
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Click
+              ok: 2
+              t: 0.00s
+              log: ⚠ link disabled · page unchanged for 1.8 s
+              why: Nothing tells the user what’s happening.
+  - type: choice
+    label: Incident
+    title: One failing widget takes down the page
+    body: The recommendations API is down. Every product page now shows Next.js’s full-screen error, even though products load fine.
+    error: |-
+      Error: fetch failed (recommendations.internal:443)
+        at Recommendations (app/products/[id]/recommendations.tsx:6)
+    setup:
+      components:
+        - id: ProductPage
+          side: s
+          kb: 6
+        - id: Recommendations
+          side: s
+          kb: 10
+          err: true
+    choices:
+      - text: Wrap the recommendations in their own Suspense boundary with an error boundary, so only that box shows “Unavailable”
+        stars: 3
+        feedback: The failure is contained to the part that failed. Customers can still see and buy the product.
+        say: Product shows; recommendations unavailable.
+        code: |-
+          <ErrorBoundary fallback={<p>Recommendations unavailable</p>}>
+            <Suspense fallback={<RecsSkeleton />}>
+              <Recommendations id={id} />
+            </Suspense>
+          </ErrorBoundary>
+        run:
+          setup:
+            components:
+              - id: ProductPage
+                side: s
+                kb: 6
+              - id: Recommendations
+                side: s
+                kb: 10
+          events:
+            - node: server
+              title: Product renders
+              ok: 1
+              t: 0.1s
+              log: ✓ ProductPage
+              why: The main content is fine.
+            - node: browser
+              title: Recommendations box
+              ok: 2
+              t: 0.4s
+              log: ⚠ “Recommendations unavailable”
+              why: Only the broken part shows an error.
+      - text: Add a global error.tsx at the app root with a nicer message
+        stars: 2
+        feedback: The error looks nicer, but it still replaces the whole page. Customers still can’t see the product.
+        say: Nicer error. Still no product.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Whole page
+              ok: 0
+              t: 0.4s
+              log: "Error: “Something went wrong” replaces the product page"
+              why: Too high up in the tree.
+      - text: Catch the error and return an empty list silently
+        stars: 2
+        feedback: The page works, but now nobody knows the service is down, and empty recommendations look like a bug.
+        say: Page works. Nobody knows recs are down.
+        run:
+          setup:
+            components:
+              - id: ProductPage
+                side: s
+                kb: 6
+              - id: Recommendations
+                side: s
+                kb: 10
+          events:
+            - node: browser
+              title: Empty box
+              ok: 2
+              t: 0.4s
+              log: "⚠ recommendations: [] · no log, no alert"
+              why: Silent failures hide outages.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: When is loading.tsx shown?
+        answers:
+          - After the page has loaded
+          - Immediately, while the segment’s data loads
+          - Only on errors
+        correct: 1
+        why: Next.js streams it right away inside a Suspense boundary.
+      - q: Why must error.tsx be a Client Component?
+        answers:
+          - It needs to be fast
+          - It handles a reset button and runs in the browser
+          - It reads the database
+        correct: 1
+        why: Error boundaries are client-side and get a reset function to retry.
+      - q: An order id doesn’t exist. What should the page do?
+        answers:
+          - Throw an error
+          - Call notFound() for a real 404
+          - Show an empty page
+        correct: 1
+        why: A missing record is a 404.

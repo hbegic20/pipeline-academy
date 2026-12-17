@@ -164,11 +164,11 @@ export default function CacheScene({ run, onEvent, onDone, setup = {}, say }: Sc
       {nodes.map((k) => (
         <group key={k} position={AT[k]}>
           {PART[k]({ stale, flash })}
-          <Label y={LABEL_Y[k]} color={k === "cache" && stale ? C.bad : k === "docs" && flash ? C.bad : C.ink}>{NAMES[k]}{k === "cache" && stale ? " · stale" : k === "docs" && flash ? " · changed" : ""}</Label>
+          <Label y={LABEL_Y[k]} color={k === "cache" && stale ? C.bad : k === "docs" && flash ? C.bad : C.ink}>{`${NAMES[k]}${k === "cache" && stale ? " · stale" : k === "docs" && flash ? " · changed" : ""}`}</Label>
         </group>
       ))}
       {traffic !== undefined && <Traffic hitPercent={traffic} nodes={nodes} stale={stale} />}
-      {say && <Bubble text={say.text} bad={say.bad} at={[AT.user[0], 3.6, AT.user[2]]} />}
+      <Bubble say={say} at={[AT.user[0], 3.6, AT.user[2]]} />
       <Commit run={run} pos={pos} onEvent={onEvent} onDone={onDone} />
     </Stage>
   );

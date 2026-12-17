@@ -8,6 +8,7 @@ import type { RenderComp } from "@/lib/simulators/render";
 import { Bubble, C, Commit, Label, Laptop, Pipe, Plinth, Stage, type SceneProps } from "./PipelineScene";
 
 const X = { browser: -5, server: 1.5, db: 6.5 };
+const MAX_COMPONENTS = 6;
 
 function Zone({ x, color }: { x: number; color: string }) {
   return (
@@ -87,12 +88,17 @@ export default function RenderScene({ run, onEvent, onDone, setup = {}, say }: S
       <group position={[X.server, 0, 0]}><NextServer /><Label y={2.9}>Next.js server</Label></group>
       <group position={[X.db, 0, 0]}><Database /><Label y={2.6}>Database</Label></group>
       {placed.map((c) => (
-        <group key={c.id}>
-          <Cube target={c.target} size={0.45 + Math.min(c.kb, 30) / 60} color={c.err ? C.bad : c.side === "c" ? C.gold : C.sky} err={c.err} />
-          <group position={[c.target.x, c.target.y + 0.55 + c.row * 0.4, c.target.z]}><Label y={0} color={c.err ? C.bad : c.side === "c" ? C.gold : C.sky}>{`<${c.id}>`}</Label></group>
-        </group>
+        <Cube key={c.id} target={c.target} size={0.45 + Math.min(c.kb, 30) / 60} color={c.err ? C.bad : c.side === "c" ? C.gold : C.sky} err={c.err} />
       ))}
-      {say && <Bubble text={say.text} bad={say.bad} at={[X.browser, anyClient ? 5.2 : 4, 0]} />}
+      {Array.from({ length: MAX_COMPONENTS }, (_, i) => {
+        const c = placed[i];
+        return (
+          <group key={`lab-${i}`} position={c ? [c.target.x, c.target.y + 0.55 + c.row * 0.4, c.target.z] : [0, 0, 0]}>
+            <Label hidden={!c} y={0} color={c?.err ? C.bad : c?.side === "c" ? C.gold : C.sky}>{c ? `<${c.id}>` : ""}</Label>
+          </group>
+        );
+      })}
+      <Bubble say={say} at={[X.browser, anyClient ? 5.2 : 4, 0]} />
       <Commit run={run} pos={pos} onEvent={onEvent} onDone={onDone} />
     </Stage>
   );

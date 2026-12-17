@@ -20,18 +20,19 @@ export type SceneProps = {
   onDone: () => void;
 };
 
-export function Label({ children, color = C.ink, y = 2.6 }: { children: React.ReactNode; color?: string; y?: number }) {
+export function Label({ children, color = C.ink, y = 2.6, hidden = false }: { children: React.ReactNode; color?: string; y?: number; hidden?: boolean }) {
   return (
-    <Html position={[0, y, 0]} center style={{ pointerEvents: "none" }}>
+    <Html position={[0, y, 0]} center style={{ pointerEvents: "none", display: hidden ? "none" : undefined }}>
       <span className="whitespace-nowrap rounded-md border border-line bg-bg/85 px-1.5 py-px text-[10px] font-semibold sm:px-2 sm:py-0.5 sm:text-xs" style={{ color }}>{children}</span>
     </Html>
   );
 }
 
-export function Bubble({ text, bad, at }: { text: string; bad: boolean; at: [number, number, number] }) {
+export function Bubble({ say, at }: { say?: { text: string; bad: boolean } | null; at: [number, number, number] }) {
+  const bad = !!say?.bad;
   return (
-    <Html position={at} center style={{ pointerEvents: "none" }}>
-      <div className={`w-max max-w-[230px] -translate-y-full rounded-xl px-2.5 py-2 text-[13px] leading-snug shadow-[0_6px_20px_rgba(0,0,0,0.5)] ${bad ? "bg-[#ffd9cf]" : "bg-ink"} text-bg`}>{text}</div>
+    <Html position={at} center style={{ pointerEvents: "none", display: say ? undefined : "none" }}>
+      <div className={`w-max max-w-[230px] -translate-y-full rounded-xl px-2.5 py-2 text-[13px] leading-snug shadow-[0_6px_20px_rgba(0,0,0,0.5)] ${bad ? "bg-[#ffd9cf]" : "bg-ink"} text-bg`}>{say?.text ?? ""}</div>
     </Html>
   );
 }

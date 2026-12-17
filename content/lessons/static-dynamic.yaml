@@ -1,0 +1,278 @@
+id: static-dynamic
+track: next
+kind: render
+title: Static vs dynamic rendering
+summary: When a page is built.
+minutes: 7
+xp: 150
+notebook: "Static: built once (at build or revalidation), served from the CDN. Dynamic: rendered per request, needed when it uses cookies, headers or per-user data. Keep the shell static and make only the per-user parts dynamic."
+explain:
+  question: What makes a Next.js page dynamic, and why does it matter?
+  ideas:
+    - Reading request data like cookies, headers or search params makes rendering happen per request
+    - Static pages are built once and served quickly from the CDN
+    - Keeping per-user parts small lets most of the page stay static and fast
+skills:
+  - Tell static from dynamic rendering
+  - "Spot what turns a page dynamic: cookies, headers, searchParams"
+  - Pre-build dynamic routes with generateStaticParams
+  - Keep a static shell with small dynamic parts
+links:
+  - title: "Next.js docs: Cache Components and rendering"
+    url: https://nextjs.org/docs/app/getting-started/cache-components
+steps:
+  - type: concept
+    title: Built once, or built for every request?
+    body: "A static page is rendered ahead of time and served from the CDN to everyone, which is very fast. A dynamic page is rendered on the server for each request, which is needed when it depends on who is asking: cookies, headers or per-user data. One cookies() call is enough to make a page dynamic."
+    terms:
+      - term: Static
+        meaning: Rendered once, then served to everyone from the CDN.
+      - term: Dynamic
+        meaning: Rendered on the server for each request.
+      - term: generateStaticParams
+        meaning: Lists the [slug] pages to build ahead of time.
+      - term: CDN
+        meaning: Servers near your users that serve stored pages fast.
+  - type: build
+    title: Make the blog fast
+    body: The blog has 300 posts that rarely change, plus a “signed in as” badge in the header. Order the setup so posts are static and only the badge is per-user.
+    start:
+      - cookies
+      - post
+    goal: Posts are pre-built and served from the CDN; only the user badge renders per request.
+    setup: &a1
+      components:
+        - id: BlogPost
+          side: s
+          kb: 8
+        - id: Comments
+          side: s
+          kb: 10
+    predict: "Before you run it: will blog posts be served as static pages?"
+    intro:
+      - node: browser
+        title: Open a post
+        ok: 1
+        t: 0/0
+        log: GET /blog/streaming-in-next
+        why: A reader opens a post.
+    done:
+      node: browser
+      title: Static and fast
+      log: ✓ post from CDN in 40 ms · badge streamed in
+      why: The content is static; only the small per-user part is dynamic.
+    blocks:
+      - id: params
+        name: List the posts with generateStaticParams
+        node: server
+        code: |-
+          export async function generateStaticParams() {
+            return (await getPosts()).map((p) => ({ slug: p.slug }))
+          }
+        log: ✓ 300 posts built at deploy time
+        why: Every post exists as a ready-made page before anyone asks.
+        missing: Posts are rendered on the first visit instead of at build time.
+      - id: post
+        name: Render the post from its slug
+        node: db
+        code: |-
+          const post = await getPost(slug)
+          return <BlogPost post={post} />
+        log: ✓ HTML for each post
+        why: The content is the same for every reader.
+        needs:
+          - id: params
+            log: |-
+              ⚠ no generateStaticParams
+              Error: first visitor waits 900 ms for the render
+            why: List the slugs so the posts are built ahead of time.
+      - id: badge
+        name: Move the user badge into its own Suspense boundary
+        node: server
+        code: |-
+          <Suspense fallback={<BadgeSkeleton />}>
+            <UserBadge />
+          </Suspense>
+        log: ✓ badge is the only dynamic part
+        why: The static shell is served at once; the badge streams in per request.
+        missing: The header still reads cookies at the top, so every post renders per request.
+      - id: cookies
+        name: Read cookies only inside the badge
+        node: server
+        code: |-
+          async function UserBadge() {
+            const session = (await cookies()).get("session")
+            return <span>Signed in as {name(session)}</span>
+          }
+        log: ✓ cookies read inside UserBadge
+        why: Request data stays inside the small dynamic part.
+        needs:
+          - id: badge
+            log: "Error: cookies() in the layout made all 300 posts dynamic"
+            why: Read request data only inside the part that needs it, behind its own boundary.
+  - type: choice
+    label: Ticket
+    title: The blog got slow
+    body: "Leo: “Since we added the ‘Signed in as’ badge to the header, every blog post renders on the server again and the CDN does nothing.”"
+    error: "Route /blog/[slug]: dynamic (uses cookies() in app/layout.tsx)"
+    setup: *a1
+    choices:
+      - text: Move the badge into its own component behind a Suspense boundary and read cookies only there
+        stars: 3
+        feedback: The page shell is static again and served from the CDN; just the badge is rendered per request.
+        say: Post in 40 ms, badge streams in.
+        stats:
+          - label: Post load
+            value: 40 ms (CDN)
+            score: 95
+          - label: Badge
+            value: per user
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Static shell
+              ok: 1
+              t: 0.04s
+              log: ✓ post from CDN
+              why: Static again.
+            - node: server
+              title: Badge
+              ok: 1
+              t: 0.2s
+              log: ✓ Signed in as Haris
+              why: Only this part is dynamic.
+      - text: Remove the badge
+        stars: 2
+        feedback: Fast again, but signed-in users lost a feature they liked.
+        say: Fast. No badge.
+        stats:
+          - label: Post load
+            value: 40 ms
+            score: 95
+          - label: Badge
+            value: gone
+            score: 5
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Static post
+              ok: 1
+              t: 0.04s
+              log: ✓ from CDN
+              why: Fast.
+            - node: browser
+              title: Header
+              ok: 2
+              t: 0.04s
+              log: ⚠ no signed-in badge
+              why: Feature lost.
+      - text: Accept it and add more servers
+        stars: 1
+        feedback: Every post is still rendered for every reader. You pay to redo identical work.
+        say: Same slowness, higher bill.
+        stats:
+          - label: Post load
+            value: 900 ms
+            score: 20
+          - label: Cost
+            value: +3 servers
+            score: 10
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Render per request
+              ok: 0
+              t: 0.9s
+              log: "Error: 300 posts rendered on every visit"
+              why: The CDN can’t help a dynamic page.
+  - type: choice
+    label: Incident
+    title: Everyone sees the same greeting
+    body: Users complain the homepage says “Welcome back, Anna” to everyone. Someone made the homepage fully static to speed it up.
+    error: "Route /: static · built at 14:02 by a request with Anna’s session cookie"
+    setup:
+      components:
+        - id: HomePage
+          side: s
+          kb: 8
+        - id: Greeting
+          side: s
+          kb: 2
+    choices:
+      - text: Keep the page static but make the greeting a small dynamic part that reads the session per request
+        stars: 3
+        feedback: Per-user content can’t be built once for everyone. Make just that piece dynamic and keep the rest static.
+        say: Each user sees their own name.
+        code: |-
+          <Suspense fallback={<span>Welcome</span>}>
+            <Greeting />  {/* reads cookies() */}
+          </Suspense>
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Static shell
+              ok: 1
+              t: 0.04s
+              log: ✓ homepage from CDN
+              why: Still fast.
+            - node: server
+              title: Greeting
+              ok: 1
+              t: 0.2s
+              log: ✓ Welcome back, Haris
+              why: Per request.
+      - text: Make the whole homepage dynamic again
+        stars: 2
+        feedback: Correct greetings, but the whole page is rendered per request again for one line of text.
+        say: Correct, but slow.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Full render
+              ok: 2
+              t: 0.8s
+              log: ⚠ homepage rendered for every visit
+              why: Correct and slow.
+      - text: Remove the name from the greeting
+        stars: 1
+        feedback: It hides the bug, but signed-in users lose personalisation and any other per-user part would leak the same way.
+        say: “Welcome back” for everyone.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Greeting
+              ok: 2
+              t: 0.04s
+              log: ⚠ “Welcome back”
+              why: The underlying mistake is still there.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What turns a page dynamic?
+        answers:
+          - Using Tailwind
+          - Reading cookies, headers or search params
+          - Having many components
+        correct: 1
+        why: Request data means it can’t be built once for everyone.
+      - q: What does generateStaticParams do for /blog/[slug]?
+        answers:
+          - Validates slugs
+          - Lists the posts to build ahead of time
+          - Makes the page dynamic
+        correct: 1
+        why: Each listed slug becomes a pre-built page.
+      - q: Only a small badge needs the user’s session. What’s the best setup?
+        answers:
+          - Make the whole page dynamic
+          - Static page, badge as a small dynamic part behind Suspense
+          - Cache the badge for everyone
+        correct: 1
+        why: Keep the shell static and isolate per-user parts.
