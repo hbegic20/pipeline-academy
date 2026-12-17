@@ -1,0 +1,288 @@
+id: env-vars
+track: next
+kind: render
+title: Environment variables
+summary: Secrets vs NEXT_PUBLIC_.
+minutes: 7
+xp: 150
+notebook: "process.env.X is server-only. NEXT_PUBLIC_X is copied into the browser bundle at build time: public values only, and changing it needs a rebuild. .env.local stays out of Git; production values live in the host’s settings."
+explain:
+  question: What is the difference between DATABASE_URL and NEXT_PUBLIC_SITE_URL in a Next.js app?
+  ideas:
+    - Variables without the prefix are only available in server code
+    - NEXT_PUBLIC_ values are copied into the JavaScript every visitor downloads
+    - So only values that are safe to publish may use NEXT_PUBLIC_, and changing them needs a rebuild
+skills:
+  - Keep secrets in server-only environment variables
+  - Decide what may use the NEXT_PUBLIC_ prefix
+  - Keep .env files out of Git and set values on the host
+  - Explain why NEXT_PUBLIC_ changes need a rebuild
+links:
+  - title: "Next.js docs: Environment variables"
+    url: https://nextjs.org/docs/app/guides/environment-variables
+steps:
+  - type: concept
+    title: Two kinds of variables
+    body: Next.js reads environment variables from .env files locally and from your host in production. A plain variable like STRIPE_SECRET_KEY is only available in server code. A variable that starts with NEXT_PUBLIC_ is copied into the browser bundle when the app is built, so every visitor can read it.
+    code: |-
+      STRIPE_SECRET_KEY=sk_live_…          # server only
+      NEXT_PUBLIC_STRIPE_KEY=pk_live_…     # sent to every browser
+    terms:
+      - term: .env.local
+        meaning: Your local values. Never committed to Git.
+      - term: process.env
+        meaning: How server code reads a variable at runtime.
+      - term: NEXT_PUBLIC_
+        meaning: Prefix that inlines the value into client JavaScript at build time.
+      - term: Build time
+        meaning: When `next build` runs. Public values are fixed then.
+  - type: build
+    title: Set up Stripe keys
+    body: Checkout needs Stripe’s secret key on the server and its publishable key in the payment form. Order the setup.
+    start:
+      - local
+      - server
+      - public
+    goal: The secret stays on the server and out of Git, the publishable key reaches the browser, and production has both.
+    setup: &a1
+      components:
+        - id: CheckoutPage
+          side: s
+          kb: 6
+        - id: PaymentForm
+          side: c
+          kb: 12
+    predict: "Before you run it: is the secret key safe, and does checkout work in production?"
+    intro:
+      - node: browser
+        title: Open checkout
+        ok: 1
+        t: 0/0
+        log: GET /checkout
+        why: A customer wants to pay.
+    done:
+      node: browser
+      title: Checkout works
+      log: ✓ payment form loaded · secret key never left the server
+      why: Each key is where it belongs, and production got its values at build time.
+    blocks:
+      - id: ignore
+        name: Keep .env files out of Git
+        node: server
+        code: |-
+          # .gitignore
+          .env*
+          !.env.example
+        log: ✓ .env.local ignored
+        why: Local secrets never end up in a commit.
+        missing: Your .env.local, with the live secret key, can be committed by accident.
+      - id: local
+        name: Add both keys to .env.local
+        node: server
+        code: |-
+          STRIPE_SECRET_KEY=sk_test_…
+          NEXT_PUBLIC_STRIPE_KEY=pk_test_…
+        log: ✓ 2 variables loaded from .env.local
+        why: Test keys locally; live keys only in production.
+        needs:
+          - id: ignore
+            log: |-
+              ⚠ git status: new file .env.local
+              Error: secret key about to be committed
+            why: Ignore .env files before you put secrets in them.
+      - id: server
+        name: Use the secret key in server code
+        node: server
+        code: const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+        log: ✓ payment intent created on the server
+        why: Only server code can read unprefixed variables.
+        needs:
+          - id: local
+            log: "Error: STRIPE_SECRET_KEY is undefined"
+            why: Define the variable first.
+      - id: public
+        name: Use the publishable key in the form
+        node: browser
+        code: loadStripe(process.env.NEXT_PUBLIC_STRIPE_KEY!)
+        log: ✓ payment form ready
+        why: The publishable key is designed to be public, so the prefix is fine here.
+        needs:
+          - id: local
+            log: "Error: NEXT_PUBLIC_STRIPE_KEY is undefined"
+            why: Define the variable first.
+      - id: host
+        name: Add live values in the host’s settings
+        node: server
+        code: |-
+          Vercel › Settings › Environment Variables
+          STRIPE_SECRET_KEY = sk_live_…  (Production)
+          NEXT_PUBLIC_STRIPE_KEY = pk_live_…
+        log: ✓ 2 variables set for Production
+        why: .env.local isn’t deployed. Production values live on the host.
+        missing: "Production has no keys: checkout fails for real customers."
+      - id: deploy
+        name: Build and deploy
+        node: browser
+        code: "git push  # triggers next build on Vercel"
+        log: ✓ built with production values
+        why: NEXT_PUBLIC_ values are baked in during this build.
+        needs:
+          - id: host
+            log: "Error: NEXT_PUBLIC_STRIPE_KEY is undefined in production build"
+            why: Set the values on the host before the build that needs them.
+  - type: choice
+    label: Ticket
+    title: “Can the form use the secret key?”
+    body: "Ana, junior dev: “The payment form needs Stripe. Should I just use NEXT_PUBLIC_STRIPE_SECRET_KEY so it’s easy?”"
+    setup: *a1
+    choices:
+      - text: Yes, prefix the secret key with NEXT_PUBLIC_
+        stars: 1
+        feedback: The secret key would be in every visitor’s JavaScript. Anyone could issue refunds or read payments with it.
+        say: Secret key visible in DevTools.
+        stats:
+          - label: Security
+            value: secret leaked
+            score: 5
+          - label: Works
+            value: yes
+            score: 80
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Bundle
+              ok: 0
+              t: 0.6s
+              log: "Error: bundle contains sk_live_51H…"
+              why: NEXT_PUBLIC_ means public.
+      - text: Use the publishable key in the browser and create payments with the secret key in a Server Action
+        stars: 3
+        feedback: Stripe gives you two keys for exactly this. The publishable one is safe to expose; the secret one never leaves the server.
+        say: Payment form ready, secret safe.
+        code: |-
+          // browser
+          loadStripe(process.env.NEXT_PUBLIC_STRIPE_KEY!)
+          // server
+          new Stripe(process.env.STRIPE_SECRET_KEY!)
+        stats:
+          - label: Security
+            value: secret on server
+            score: 95
+          - label: Works
+            value: yes
+            score: 90
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Create payment
+              ok: 1
+              t: 0.1s
+              log: ✓ PaymentIntent with secret key (server)
+              why: Secret stays here.
+            - node: browser
+              title: Form
+              ok: 1
+              t: 0.5s
+              log: ✓ form uses pk_live_… only
+              why: Public key in the browser.
+      - text: Hard-code the secret key in the component file
+        stars: 1
+        feedback: Now it’s in Git history and in the bundle. Two leaks for the price of one.
+        say: Key in Git and in the browser.
+        stats:
+          - label: Security
+            value: leaked twice
+            score: 0
+          - label: Works
+            value: yes
+            score: 80
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Bundle
+              ok: 0
+              t: 0.6s
+              log: "Error: sk_live_… in bundle and in commit 3b7f1e2"
+              why: Hard-coded secrets travel everywhere the code goes.
+  - type: choice
+    label: Incident
+    title: The new API URL doesn’t stick
+    body: You changed NEXT_PUBLIC_API_URL in Vercel to the new API server an hour ago. The live site still calls the old one.
+    error: GET https://old-api.example.com/products  net::ERR_NAME_NOT_RESOLVED
+    setup: *a1
+    choices:
+      - text: Tell users to clear their browser cache
+        stars: 1
+        feedback: The old URL isn’t cached in browsers. It’s written into the JavaScript files of the current deployment.
+        say: Still calling old-api.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: After clearing cache
+              ok: 0
+              t: 0.5s
+              log: "Error: still requesting old-api.example.com"
+              why: The bundle itself contains the old value.
+      - text: Redeploy, because NEXT_PUBLIC_ values are fixed when the app is built
+        stars: 3
+        feedback: Public variables are inlined at build time. A new build picks up the new value.
+        say: New API URL live.
+        code: |-
+          Vercel › Deployments › Redeploy
+          # or: git commit --allow-empty -m "Rebuild" && git push
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Rebuild
+              ok: 1
+              t: 1:20
+              log: ✓ next build with NEXT_PUBLIC_API_URL=https://api.example.com
+              why: The new value is inlined.
+            - node: browser
+              title: Requests
+              ok: 1
+              t: 1:30
+              log: ✓ GET https://api.example.com/products 200
+              why: Fixed.
+      - text: Read the URL from a server-only variable and pass it down as a prop instead
+        stars: 2
+        feedback: That works and future changes won’t need a rebuild for server code, but it’s a refactor during an outage. Redeploy first, refactor later if you want.
+        say: Fixed after a refactor.
+        run:
+          setup: {}
+          events:
+            - node: server
+              title: Refactor
+              ok: 2
+              t: 0:40
+              log: ⚠ 40 minutes of code changes while the site is broken
+              why: Right idea, wrong moment.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Which variable can client code read?
+        answers:
+          - DATABASE_URL
+          - NEXT_PUBLIC_SITE_URL
+          - Both
+        correct: 1
+        why: Only NEXT_PUBLIC_ variables are copied into the browser bundle.
+      - q: You changed a NEXT_PUBLIC_ value on the host. What else is needed?
+        answers:
+          - Nothing
+          - A new build and deploy
+          - Restarting the browser
+        correct: 1
+        why: Public values are fixed at build time.
+      - q: Where should production secrets live?
+        answers:
+          - In .env.local committed to Git
+          - In the host’s environment variable settings
+          - In the component file
+        correct: 1
+        why: .env.local is for your machine; production values belong on the host.

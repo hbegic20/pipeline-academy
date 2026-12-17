@@ -1,0 +1,293 @@
+id: route-handlers
+track: next
+kind: render
+title: Route handlers
+summary: API endpoints in app/api.
+minutes: 8
+xp: 150
+notebook: "app/api/x/route.ts exports GET/POST for other clients: mobile apps, webhooks, partners. Your own forms use Server Actions. Webhooks: raw body → verify signature → handle idempotently → 200 fast."
+explain:
+  question: When do you use a route handler instead of a Server Action?
+  ideas:
+    - Route handlers are URLs that other clients call, like mobile apps or webhooks
+    - Server Actions are for your own app’s forms and buttons
+    - Route handlers must check input and authentication themselves, like any public API
+skills:
+  - Write GET and POST route handlers
+  - Choose between a route handler and a Server Action
+  - Verify a webhook’s signature before trusting it
+  - Handle webhooks idempotently
+links:
+  - title: "Next.js docs: Route handlers"
+    url: https://nextjs.org/docs/app/getting-started/route-handlers
+steps:
+  - type: concept
+    title: A URL that returns data
+    body: "A route handler is a file like app/api/products/route.ts that exports functions named after HTTP methods. Other programs call it: a mobile app, a partner, or a payment provider sending a webhook. For your own forms, Server Actions are simpler."
+    code: |-
+      export async function GET() {
+        const products = await db.product.findMany()
+        return Response.json(products)
+      }
+    terms:
+      - term: Route handler
+        meaning: A route.ts file that answers HTTP requests.
+      - term: Webhook
+        meaning: A service calls your URL when something happens, like a payment.
+      - term: Signature
+        meaning: Proof the webhook really came from that service.
+      - term: Idempotent
+        meaning: Handling the same event twice has the same effect as once.
+  - type: build
+    title: Handle the payment webhook
+    body: Stripe calls POST /api/webhooks/stripe when a payment succeeds. Order the handler so only real, new events mark orders as paid.
+    start:
+      - parse
+      - write
+      - respond
+    goal: The handler verifies the signature, ignores repeats, writes once and answers quickly.
+    setup: &a1
+      components:
+        - id: OrdersPage
+          side: s
+          kb: 6
+    predict: "Before you run it: could someone fake a payment or get an order marked paid twice?"
+    intro:
+      - node: browser
+        title: Stripe calls
+        ok: 1
+        t: 0/0
+        log: POST /api/webhooks/stripe · payment_intent.succeeded
+        why: Stripe’s servers call your URL. The browser here stands for any outside client.
+    done:
+      node: browser
+      title: Order paid
+      log: ✓ 200 OK · order 1042 marked paid once
+      why: Verified, de-duplicated, saved, answered.
+    blocks:
+      - id: raw
+        name: Read the raw body
+        node: server
+        code: const body = await req.text()
+        log: ✓ 1.8 KB raw payload
+        why: The signature is computed over the exact bytes, so read them before parsing.
+      - id: verify
+        name: Verify the signature
+        node: server
+        code: const event = stripe.webhooks.constructEvent(body, req.headers.get("stripe-signature")!, process.env.STRIPE_WEBHOOK_SECRET!)
+        log: ✓ signature valid
+        why: Anyone can POST to your URL. Only Stripe knows the webhook secret.
+        needs:
+          - id: raw
+            log: "Error: No signatures found matching the expected signature for payload"
+            why: Verify against the raw body, not re-serialized JSON.
+        missing: Anyone could POST a fake “payment succeeded” event.
+      - id: parse
+        name: Read the event
+        node: server
+        code: const intent = event.data.object
+        log: ✓ payment_intent.succeeded · order 1042
+        why: Use the verified event, not the raw request.
+        needs:
+          - id: verify
+            log: |-
+              ⚠ trusted an unverified request
+              Error: order 1043 marked paid by a forged request
+            why: Parse only what you’ve verified.
+      - id: dedupe
+        name: Skip events already handled
+        node: db
+        code: "if (await db.webhook.exists(event.id)) return new Response(null, { status: 200 })"
+        log: ✓ evt_3Pq… is new
+        why: Stripe retries webhooks. Checking the event id makes handling idempotent.
+        needs:
+          - id: verify
+            log: "Error: event is not defined"
+            why: You need the verified event’s id.
+        missing: A retried webhook marks the order paid again and sends a second email.
+      - id: write
+        name: Mark the order paid
+        node: db
+        code: |-
+          await db.order.update({ where: { id: intent.metadata.orderId }, data: { paid: true } })
+          await db.webhook.create({ data: { id: event.id } })
+        log: ✓ order 1042 paid · event recorded
+        why: Save the result and the event id together.
+        needs:
+          - id: parse
+            log: "Error: intent is not defined"
+            why: Read the event first.
+          - id: dedupe
+            log: |-
+              ⚠ no duplicate check
+              Error: order 1042 paid twice · 2 confirmation emails
+            why: Check for repeats before writing.
+      - id: respond
+        name: Answer 200 quickly
+        node: browser
+        code: "return new Response(null, { status: 200 })"
+        log: ✓ 200 in 140 ms
+        why: Slow or failed responses make Stripe retry.
+        needs:
+          - id: write
+            log: |-
+              ⚠ answered before saving
+              Error: write failed after 200, payment lost
+            why: Only confirm once the work is saved.
+  - type: choice
+    label: Ticket
+    title: The mobile app needs products
+    body: "Leo, mobile dev: “The new iOS app needs the product list as JSON.” How do you give it to him?"
+    setup: *a1
+    choices:
+      - text: A GET route handler at /api/products that returns JSON
+        stars: 3
+        feedback: A plain HTTP endpoint any client can call, with the data shape you choose.
+        say: iOS app shows 24 products.
+        code: |-
+          // app/api/products/route.ts
+          export async function GET() {
+            const products = await db.product.findMany({ select: { id: true, name: true, price: true } })
+            return Response.json(products)
+          }
+        stats:
+          - label: Fits the job
+            value: yes
+            score: 95
+          - label: Effort
+            value: one file
+            score: 85
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: iOS request
+              ok: 1
+              t: 0.0s
+              log: GET /api/products
+              why: The app calls a URL.
+            - node: db
+              title: Query
+              ok: 1
+              t: 0.1s
+              log: ✓ 24 rows
+              why: Only the fields it needs.
+            - node: browser
+              title: JSON
+              ok: 1
+              t: 0.2s
+              log: ✓ 200 · application/json
+              why: Done.
+      - text: Call the Server Action from the iOS app
+        stars: 1
+        feedback: Server Actions are meant for your Next.js app’s own forms. Their endpoint isn’t a stable, documented API for other clients.
+        say: Breaks on the next deploy.
+        stats:
+          - label: Fits the job
+            value: no
+            score: 10
+          - label: Effort
+            value: hacky
+            score: 30
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: iOS request
+              ok: 0
+              t: 0.0s
+              log: "Error: 404 · action id changed after deploy"
+              why: Action ids aren’t a public contract.
+      - text: Let the app download the HTML page and extract the products
+        stars: 2
+        feedback: It works until someone changes the page layout. Then the app breaks.
+        say: Works until the next redesign.
+        stats:
+          - label: Fits the job
+            value: fragile
+            score: 35
+          - label: Effort
+            value: parsing HTML
+            score: 40
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Scrape
+              ok: 2
+              t: 0.4s
+              log: ⚠ parsed 24 products from <li> tags
+              why: Tied to your markup.
+  - type: choice
+    label: Incident
+    title: Duplicate order confirmations
+    body: Customers report two or three “Payment received” emails. The webhook endpoint was slow yesterday, and Stripe retried.
+    error: |-
+      evt_3Pq…  payment_intent.succeeded  delivered 3 times (timeouts at 10s)
+      order 1042: 3 confirmation emails
+    setup: *a1
+    choices:
+      - text: Record handled event ids and skip ones you’ve seen
+        stars: 3
+        feedback: Retries are normal. Idempotent handling makes them harmless.
+        say: One email per order.
+        code: "if (await db.webhook.exists(event.id)) return new Response(null, { status: 200 })"
+        run:
+          setup: {}
+          events:
+            - node: db
+              title: Retry arrives
+              ok: 1
+              t: 0.0s
+              log: ✓ evt_3Pq… already handled → 200, nothing sent
+              why: The repeat is ignored.
+      - text: Return 500 when the handler is slow so Stripe stops
+        stars: 1
+        feedback: A 500 tells Stripe to retry more, not less.
+        say: Five emails now.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: More retries
+              ok: 0
+              t: 1:00
+              log: "Error: 5 deliveries of evt_3Pq…"
+              why: Errors trigger retries.
+      - text: Make the handler faster so Stripe doesn’t time out
+        stars: 2
+        feedback: It helps, but Stripe can still retry for other reasons, like network errors. You still need idempotency.
+        say: Fewer duplicates, not zero.
+        run:
+          setup: {}
+          events:
+            - node: browser
+              title: Network blip
+              ok: 2
+              t: 0:30
+              log: ⚠ retry after a dropped connection → second email
+              why: Speed reduces retries; it doesn’t prevent them.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Which should be a route handler?
+        answers:
+          - Your own Save button
+          - A webhook from a payment provider
+          - A Server Component
+        correct: 1
+        why: Webhooks and outside clients call URLs.
+      - q: Why verify a webhook’s signature?
+        answers:
+          - To make it faster
+          - Because anyone can send requests to your URL
+          - Stripe requires HTTPS
+        correct: 1
+        why: The signature proves the request came from the provider.
+      - q: Why must webhook handling be idempotent?
+        answers:
+          - Providers retry deliveries
+          - It saves memory
+          - Next.js requires it
+        correct: 0
+        why: The same event can arrive more than once.

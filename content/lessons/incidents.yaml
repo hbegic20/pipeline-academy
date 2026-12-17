@@ -1,0 +1,272 @@
+id: incidents
+track: devops
+kind: ci
+title: Alerts and incidents
+summary: On-call, runbooks and postmortems.
+minutes: 8
+xp: 150
+notebook: "Alert on what users feel. In an incident: acknowledge → assess impact → mitigate (roll back) → communicate → root cause → blameless postmortem. One incident commander."
+explain:
+  question: In an incident, why do you mitigate before finding the root cause?
+  ideas:
+    - Users are hurt for as long as the problem lasts
+    - A rollback or other mitigation restores service quickly
+    - The root cause can be found calmly afterwards and written up in a postmortem
+skills:
+  - Alert on user-facing symptoms instead of noise
+  - Run an incident in the right order
+  - "Assign roles: incident commander and communications"
+  - Write a blameless postmortem
+links:
+  - title: "Google SRE book: Managing incidents"
+    url: https://sre.google/sre-book/managing-incidents/
+steps:
+  - type: concept
+    title: When production breaks
+    body: "An alert wakes the person on call. The first goal is not to find the bug: it’s to stop users from being hurt. Mitigate first, usually by rolling back, tell people what’s happening, then find the root cause and write it up so it doesn’t happen again."
+    terms:
+      - term: On call
+        meaning: The person responsible for responding to alerts right now.
+      - term: Mitigation
+        meaning: Anything that stops the damage fast, like a rollback.
+      - term: Runbook
+        meaning: Step-by-step instructions for a known alert.
+      - term: Postmortem
+        meaning: "A blameless write-up: what happened, why, and what changes."
+  - type: build
+    title: Run the incident
+    body: Checkout errors jumped to 12% at 14:02. Order the response.
+    start:
+      - alert
+      - rootcause
+      - mitigate
+    goal: Users are protected first, kept informed, and the cause is fixed and written up.
+    target: prod
+    predict: "Before you run it: will users be back to normal quickly?"
+    intro:
+      - node: laptop
+        title: 14:02
+        ok: 1
+        t: 0/0
+        log: "Error: checkout 5xx rate 12% (threshold 2%)"
+        why: Something is wrong in production.
+    done:
+      title: Resolved
+      log: ✓ checkout healthy at 14:09 · postmortem shared
+      why: Users were affected for 7 minutes, and the team knows what changes so it doesn’t happen again.
+    blocks:
+      - id: alert
+        name: Page the on-call engineer
+        code: "alert: checkout_5xx_rate > 2% for 2m"
+        log: ✓ paged Leo at 14:02
+        why: "The alert fires on what users feel: failed checkouts."
+      - id: ack
+        name: Acknowledge and take command
+        code: /incident declare sev1 --commander leo
+        log: ✓ Leo is incident commander
+        why: One person coordinates, so others know who decides.
+        needs:
+          - id: alert
+            log: "Error: nobody was paged"
+            why: Someone has to be alerted first.
+      - id: assess
+        name: Check the impact
+        code: "dashboard: checkout errors by version"
+        log: ✓ only v2 servers fail · started with the 13:58 deploy
+        why: Knowing what changed points straight to the fastest fix.
+        needs:
+          - id: ack
+            log: "Error: three people investigating separately"
+            why: Without a commander, effort splits and nobody decides.
+      - id: mitigate
+        name: Roll back the 13:58 deploy
+        code: deploy rollback shop --to v1
+        log: ✓ errors back to 0.3% at 14:09
+        why: Stop the damage first. Debugging can wait until users are fine.
+        needs:
+          - id: assess
+            log: |-
+              ⚠ restarted the database instead
+              Error: errors still 12%
+            why: Acting before knowing the impact wastes time on the wrong fix.
+      - id: status
+        name: Update the status page
+        code: "status: Checkout degraded · fix in progress"
+        log: ✓ customers and support informed
+        why: Telling people what’s happening cuts support tickets and keeps trust.
+        needs:
+          - id: assess
+            log: 'Error: status update says "all systems down" (wrong)'
+            why: Find out what’s affected before you tell people.
+        missing: Customers and support didn’t know what was going on.
+      - id: rootcause
+        name: Find the root cause
+        code: git diff v1 v2 -- src/cart.ts
+        log: ✓ formatTotal crashes when currency is missing
+        why: Now there’s time to find the real bug without users waiting.
+        needs:
+          - id: mitigate
+            log: |-
+              ⚠ 45 minutes of debugging while checkout failed
+              Error: 1,200 failed checkouts
+            why: Debugging first keeps users broken the whole time.
+      - id: postmortem
+        name: Write a blameless postmortem
+        code: "postmortem: what happened · why · what we change"
+        log: "✓ action: add a test for missing currency; canary deploys"
+        why: Focus on the system, not the person, so people share what really happened.
+        needs:
+          - id: rootcause
+            log: "Error: postmortem has no cause to explain"
+            why: Write it up once you know why it happened.
+        missing: Without a write-up, the same incident happens again.
+  - type: choice
+    label: Ticket
+    title: Nobody reads the alerts any more
+    body: "Leo, on call: “I get 40 alerts a night. CPU at 81%, disk at 70%… I’ve started muting my phone.”"
+    choices:
+      - text: Mute the noisy alerts completely
+        stars: 1
+        feedback: Quieter nights, but a real outage now goes unnoticed until customers complain.
+        stats:
+          - label: Alerts per night
+            value: "0"
+            score: 80
+          - label: Real outages caught
+            value: few
+            score: 10
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Checkout down
+              ok: 0
+              t: 3:00
+              log: "Error: no alert · first report from a customer at 6:40"
+              why: The signal went away with the noise.
+      - text: Alert on user-facing symptoms like error rate and latency, with a runbook link in each alert
+        stars: 3
+        feedback: Fewer, meaningful alerts. Each one means users are affected and comes with instructions.
+        code: |-
+          alert: checkout_5xx_rate > 2% for 2m
+          alert: p95_latency > 1s for 5m
+          runbook: https://wiki/runbooks/checkout
+        stats:
+          - label: Alerts per night
+            value: 1–2
+            score: 90
+          - label: Real outages caught
+            value: all
+            score: 95
+        run:
+          target: prod
+          events:
+            - node: github
+              title: One alert
+              ok: 1
+              t: 0:00
+              log: ✓ checkout_5xx_rate 6% · runbook attached
+              why: It means something.
+            - node: prod
+              title: Fixed fast
+              ok: 1
+              t: 0:08
+              log: ✓ resolved in 8 minutes
+              why: The runbook said what to check.
+      - text: Page the whole team for every alert so someone notices
+        stars: 2
+        feedback: Now everyone is tired, and everyone assumes someone else is handling it.
+        stats:
+          - label: Alerts per night
+            value: 40 × 6 people
+            score: 5
+          - label: Real outages caught
+            value: some
+            score: 40
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Alert ignored
+              ok: 2
+              t: 3:00
+              log: ⚠ 6 people paged · nobody acknowledged
+              why: Shared responsibility means no responsibility.
+  - type: choice
+    label: Incident
+    title: Chaos on the call
+    body: Checkout is down. Three engineers are debugging different ideas, support is flooded, and nobody has told customers anything.
+    error: |-
+      14:20  #incident: 214 messages · 3 theories · 0 decisions
+      support queue: 180 new tickets
+    choices:
+      - text: Let everyone keep debugging; someone will find it
+        stars: 1
+        feedback: Parallel guessing without coordination wastes time and nobody tells customers.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Still down
+              ok: 0
+              t: 14:50
+              log: "Error: checkout down 48 minutes"
+              why: No one was deciding.
+      - text: Name an incident commander, roll back the last deploy, and assign one person to the status page
+        stars: 3
+        feedback: "Clear roles: one person decides, one communicates, and the first action is the fastest mitigation."
+        code: |-
+          Commander: Leo · Comms: Sam · Ops: Ana
+          1. Roll back 13:58 deploy
+          2. Status page every 15 minutes
+        run:
+          target: prod
+          events:
+            - node: github
+              title: Roles assigned
+              ok: 1
+              t: 14:21
+              log: ✓ commander Leo · comms Sam
+              why: Decisions get made.
+            - node: prod
+              title: Rolled back
+              ok: 1
+              t: 14:24
+              log: ✓ checkout healthy · status page updated
+              why: Users and support know what happened.
+      - text: Post an update in the company-wide channel and wait for the CTO
+        stars: 2
+        feedback: Escalating informs people, but waiting for a manager to arrive is still waiting while checkout is down.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Waiting
+              ok: 2
+              t: 14:40
+              log: ⚠ CTO joined · still no rollback
+              why: Visibility without action.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What should an alert usually be based on?
+        answers:
+          - CPU usage
+          - What users experience, like error rate or latency
+          - Disk space only
+        correct: 1
+        why: Symptoms users feel matter; internal numbers often don’t.
+      - q: Production broke right after a deploy. What’s the first action?
+        answers:
+          - Find the bug in the diff
+          - Roll back the deploy
+          - Write the postmortem
+        correct: 1
+        why: Mitigate first, then debug.
+      - q: What makes a postmortem blameless?
+        answers:
+          - It names who caused it
+          - It focuses on the system and what to change, not on a person
+          - Nobody reads it
+        correct: 1
+        why: People share what really happened when they aren’t blamed.

@@ -1,0 +1,268 @@
+id: git-workflows
+track: devops
+kind: ci
+title: Git workflows
+summary: Branches, pull requests and reviews.
+minutes: 8
+xp: 150
+notebook: Short-lived branch → small commits → push → pull request → review and CI → merge. Undo shared history with git revert, never a force push to main.
+explain:
+  question: Why work on a short-lived branch with a pull request instead of committing to main?
+  ideas:
+    - Main stays working because changes are checked before they land
+    - A pull request gets a review and CI checks first
+    - Small, short-lived branches mean fewer and smaller conflicts
+skills:
+  - Work on a branch and open a pull request
+  - Explain why small, short-lived branches cause fewer conflicts
+  - Get a change reviewed and checked before it reaches main
+  - Undo a pushed commit safely with git revert
+links:
+  - title: "GitHub docs: About pull requests"
+    url: https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-pull-requests
+steps:
+  - type: concept
+    title: Main is shared, branches are yours
+    body: Everyone builds on main, so it has to keep working. You make changes on your own branch, push it, and open a pull request. Teammates review it and CI checks it. Only then is it merged into main.
+    terms:
+      - term: Branch
+        meaning: Your own line of commits, separate from main.
+      - term: Commit
+        meaning: A saved snapshot of changes with a message.
+      - term: Pull request
+        meaning: A request to merge your branch, with review and checks.
+      - term: Merge
+        meaning: Bringing the branch’s commits into main.
+  - type: build
+    title: Ship a fix the team way
+    body: You need to fix the cart total. Order the steps from your laptop to main.
+    start:
+      - commit
+      - push
+      - merge
+    goal: The fix reaches main through a branch, a pull request, a review and green checks.
+    predict: "Before you run it: will the fix reach main the safe way?"
+    intro:
+      - node: laptop
+        title: Start the fix
+        ok: 1
+        t: 0/0
+        log: $ git switch main && git pull
+        why: You start from the latest main.
+    done:
+      title: Merged
+      log: ✓ fix/cart-total merged into main · preview deployed
+      why: Reviewed, checked by CI, and main never saw untested code.
+    blocks:
+      - id: branch
+        name: Create a branch
+        code: git switch -c fix/cart-total
+        log: ✓ Switched to a new branch 'fix/cart-total'
+        why: Your work is now separate from main.
+      - id: commit
+        name: Commit the change
+        code: git commit -am "Fix cart total rounding"
+        log: ✓ [fix/cart-total 4e1c9a2] 1 file changed
+        why: A small commit with a clear message.
+        needs:
+          - id: branch
+            log: |-
+              ⚠ [main 4e1c9a2] committed straight to main
+              Error: main now has an unreviewed change
+            why: Create a branch first so main isn’t touched.
+      - id: push
+        name: Push the branch
+        code: git push -u origin fix/cart-total
+        log: ✓ * [new branch] fix/cart-total
+        why: The branch is on GitHub where others can see it.
+        needs:
+          - id: commit
+            log: Everything up-to-date (nothing to push)
+            why: Commit something before pushing.
+      - id: pr
+        name: Open a pull request
+        code: gh pr create --fill
+        log: "✓ Pull request #43 opened · CI started"
+        why: The PR is where review and checks happen.
+        needs:
+          - id: push
+            log: "Error: fix/cart-total does not exist on GitHub"
+            why: Push the branch before opening a pull request.
+      - id: review
+        name: Get a review and green checks
+        code: Approved by Mila · ✓ CI / check
+        log: ✓ 1 approval · all checks passed
+        why: A second pair of eyes and automated checks catch what you missed.
+        needs:
+          - id: pr
+            log: "Error: nothing to review"
+            why: Reviews happen on a pull request.
+        missing: Merging without review lets mistakes reach main unseen.
+      - id: merge
+        name: Merge into main
+        code: gh pr merge 43 --squash --delete-branch
+        log: "✓ #43 merged · branch deleted"
+        why: Only reviewed, checked code lands on main.
+        needs:
+          - id: pr
+            log: "Error: no pull request to merge"
+            why: Changes reach main through a pull request.
+          - id: review
+            log: "Error: merging is blocked: 1 approving review and status checks are required"
+            why: Branch protection requires a review and green checks.
+  - type: choice
+    label: Ticket
+    title: Main keeps breaking after merges
+    body: "Mila, team lead: “Ana and Leo both worked on checkout for three weeks. Merging their branches took two days and broke main.” How should the team work?"
+    choices:
+      - text: Everyone commits straight to main so there are no branches to merge
+        stars: 1
+        feedback: No merge pain, but every half-finished change lands on main for everyone, unreviewed and unchecked.
+        stats:
+          - label: Merge conflicts
+            value: few
+            score: 70
+          - label: Main stability
+            value: low
+            score: 10
+        run:
+          events:
+            - node: laptop
+              title: Push to main
+              ok: 1
+              t: 0:00
+              log: $ git push origin main
+              why: A half-finished change.
+            - node: preview
+              title: Main broken
+              ok: 0
+              t: 0:30
+              log: "Error: checkout page crashes for everyone"
+              why: Nothing checked it first.
+      - text: Keep long feature branches, but merge them on a fixed day each month
+        stars: 2
+        feedback: A fixed merge day just schedules the pain. The longer branches live, the further they drift from main and from each other.
+        stats:
+          - label: Merge conflicts
+            value: many
+            score: 20
+          - label: Main stability
+            value: medium
+            score: 50
+        run:
+          events:
+            - node: github
+              title: Merge day
+              ok: 2
+              t: 0:00
+              log: ⚠ 37 conflicting files
+              why: Three weeks of drift.
+      - text: Short-lived branches with small pull requests merged daily, and update from main often
+        stars: 3
+        feedback: Small changes are easy to review and rarely conflict. Each one is checked by CI before it lands.
+        code: |-
+          git switch -c fix/cart-total   # lives a day or two
+          git pull --rebase origin main   # stay close to main
+          gh pr create                    # small, reviewable PR
+        stats:
+          - label: Merge conflicts
+            value: rare, small
+            score: 90
+          - label: Main stability
+            value: high
+            score: 90
+        run:
+          events:
+            - node: github
+              title: Small PR
+              ok: 1
+              t: 0:00
+              log: "✓ #44: 2 files changed · reviewed in 15 minutes"
+              why: Small and quick to review.
+            - node: preview
+              title: Merged
+              ok: 1
+              t: 0:20
+              log: ✓ main green
+              why: Checked before it landed.
+  - type: choice
+    label: Incident
+    title: Oops, pushed to main
+    body: You pushed a broken commit straight to main. Two teammates have already pulled it.
+    error: |-
+      $ git log --oneline -2
+      9f3d2b1 (origin/main) WIP debug logging
+      4e1c9a2 Fix cart total rounding
+    choices:
+      - text: git reset --hard HEAD~1 and force-push main
+        stars: 1
+        feedback: Rewriting shared history breaks everyone who already pulled. Their main no longer matches GitHub’s.
+        run:
+          events:
+            - node: laptop
+              title: Force push
+              ok: 1
+              t: 0:00
+              log: $ git push --force origin main
+              why: History rewritten.
+            - node: github
+              title: Teammates break
+              ok: 0
+              t: 0:10
+              log: "Error: Ana: ! [rejected] main -> main (non-fast-forward)"
+              why: Their copies still contain the deleted commit.
+      - text: git revert the commit and push
+        stars: 3
+        feedback: A revert adds a new commit that undoes the bad one. History stays intact, so nobody else is disrupted.
+        code: |-
+          git revert 9f3d2b1
+          git push origin main
+        run:
+          events:
+            - node: laptop
+              title: Revert
+              ok: 1
+              t: 0:00
+              log: ✓ [main a71b0c4] Revert "WIP debug logging"
+              why: A new commit undoes the old one.
+            - node: preview
+              title: Main fixed
+              ok: 1
+              t: 0:30
+              log: ✓ main green · teammates pull normally
+              why: No rewritten history.
+      - text: Leave it and fix it in the next commit
+        stars: 2
+        feedback: Main stays broken until you’re done, and everyone who pulls in the meantime gets the broken version.
+        run:
+          events:
+            - node: preview
+              title: Main broken
+              ok: 2
+              t: 0:00
+              log: ⚠ main red for 2 hours
+              why: Everyone works on a broken base.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Why keep branches short-lived?
+        answers:
+          - Git deletes old branches
+          - They drift less from main, so merges are small
+          - GitHub charges per branch
+        correct: 1
+        why: The longer a branch lives, the more main changes underneath it.
+      - q: How do you undo a commit that others have already pulled?
+        answers:
+          - git reset and force-push
+          - git revert
+          - Delete the repository
+        correct: 1
+        why: Revert adds a new commit instead of rewriting shared history.
+      - q: What should happen before a pull request is merged?
+        answers:
+          - Nothing
+          - A review and passing checks
+          - A force push
+        correct: 1
+        why: Branch protection can require both.

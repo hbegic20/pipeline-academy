@@ -1,0 +1,258 @@
+id: pii-logging
+track: ai
+kind: agent
+title: PII and logging
+summary: Keep personal data out of places it shouldn’t be.
+minutes: 8
+xp: 150
+notebook: "Redact before logging and before sending anything you don’t need to the model. Log less, keep it 30 days, restrict who can read it. A leak in logs is an incident: redact at the source, purge, check who saw it."
+explain:
+  question: Why redact personal data before it reaches your logs, not after?
+  ideas:
+    - "Logs are copied to many places: dashboards, backups, vendors"
+    - Once data is copied there, it is hard to find and delete everywhere
+    - Redacting at the source means it never gets copied in the first place
+skills:
+  - Spot personal data in prompts and logs
+  - Redact before logging and before calling a model
+  - Set retention and access limits on logs
+  - Respond when personal data shows up in logs
+links:
+  - title: "OWASP: LLM02 Sensitive Information Disclosure"
+    url: https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/
+steps:
+  - type: concept
+    title: Chats are full of personal data
+    body: Customers paste emails, addresses and sometimes card numbers into support chats. Every copy you make (the prompt, your logs, your monitoring tool, its backups) is another place that data can leak. Collect less, redact early, and keep logs short-lived and locked down.
+    terms:
+      - term: PII
+        meaning: "Personally identifiable information: names, emails, addresses, card numbers."
+      - term: Redaction
+        meaning: Replacing sensitive values with placeholders, like [EMAIL].
+      - term: Retention
+        meaning: How long data is kept before it’s deleted.
+      - term: Data minimisation
+        meaning: Only collecting and sending what the task needs.
+  - type: build
+    title: Log the support bot safely
+    body: Order the pipeline so the bot can be debugged without storing personal data it doesn’t need.
+    start:
+      - receive
+      - model
+      - log
+    goal: Personal data is redacted before logging and before the model sees anything it doesn’t need; logs expire and are access-controlled.
+    predict: "Before you run it: would a card number end up in your logs?"
+    intro:
+      - node: user
+        title: Message
+        ok: 1
+        t: 0/0
+        log: 'Customer: "Order 1042 hasn’t arrived. I’m anna@example.com, card 4242 4242 4242 4242."'
+        why: Customers share more than they need to.
+    done:
+      node: user
+      title: Handled safely
+      log: '✓ answered · log: "Order 1042 hasn’t arrived. I’m [EMAIL], card [CARD]."'
+      why: The bot helped, and nothing sensitive was stored or sent where it wasn’t needed.
+    blocks:
+      - id: receive
+        name: Receive the message
+        node: app
+        code: const text = req.body.message
+        log: ✓ 92 characters
+        why: The raw message contains an email and a card number.
+      - id: redact
+        name: Redact emails and card numbers
+        node: app
+        code: const safe = redact(text, [EMAIL, CARD_NUMBER, PHONE])
+        log: ✓ 1 email, 1 card number replaced
+        why: Do it once, at the start, so no later step sees the raw values.
+        needs:
+          - id: receive
+            log: "Error: text is not defined"
+            why: Redact the message you received.
+        missing: The card number reaches your logs and maybe the model.
+      - id: model
+        name: Ask Claude with only what’s needed
+        node: model
+        code: |-
+          messages: [{ role: "user", content: safe }]
+          // order id is enough; the tool looks up the rest
+        log: ✓ answer drafted from the redacted text
+        why: The model needs the order number, not the card number.
+        needs:
+          - id: receive
+            log: "Error: no message to send"
+            why: Receive the message first.
+          - id: redact
+            log: |-
+              ⚠ raw card number sent to the model provider
+              Error: PAN in third-party request logs
+            why: Send only what the task needs.
+      - id: log
+        name: Log the conversation
+        node: db
+        code: "logger.info({ conversation: id, text: safe })"
+        log: ✓ logged with placeholders
+        why: Enough to debug, nothing sensitive.
+        needs:
+          - id: redact
+            log: |-
+              ⚠ raw text logged
+              Error: card number stored in logs and monitoring
+            why: Redact before logging.
+          - id: receive
+            log: "Error: nothing to log"
+            why: Receive the message first.
+      - id: retention
+        name: Delete logs after 30 days
+        node: db
+        code: "logs: retention 30d"
+        log: ✓ older logs deleted automatically
+        why: Data you don’t keep can’t leak.
+        missing: Logs pile up forever, and so does the risk.
+      - id: access
+        name: Limit who can read logs
+        node: db
+        code: "role: support-engineers (read), audited"
+        log: ✓ 4 people can read logs · access is audited
+        why: Fewer readers, fewer leaks, and you know who looked.
+        missing: Everyone with a company account can read customer conversations.
+  - type: choice
+    label: Ticket
+    title: “We need full chat logs to debug”
+    body: "Leo, engineer: “When the bot gives a bad answer I can’t reproduce it. Can we log every full conversation?”"
+    choices:
+      - text: Log everything, forever, readable by the whole team
+        stars: 1
+        feedback: Easy debugging, and a growing pile of personal data that every employee and every backup can leak.
+        stats:
+          - label: Debugging
+            value: easy
+            score: 90
+          - label: Privacy risk
+            value: very high
+            score: 5
+        run:
+          events:
+            - node: db
+              title: Logs
+              ok: 0
+              t: 1y
+              log: "Error: 2.1 million conversations with emails and card numbers"
+              why: Kept forever, readable by everyone.
+      - text: Log full conversations with personal data redacted, keep them 30 days, and restrict access
+        stars: 3
+        feedback: You can still reproduce bad answers, without storing what you don’t need for longer than you need it.
+        code: |-
+          logger.info({ conversation: id, text: redact(text) })
+          retention: 30d · readers: support-engineers
+        stats:
+          - label: Debugging
+            value: good
+            score: 80
+          - label: Privacy risk
+            value: low
+            score: 85
+        run:
+          events:
+            - node: db
+              title: Logs
+              ok: 1
+              t: 30d
+              log: ✓ redacted · auto-deleted after 30 days · 4 readers
+              why: Useful and limited.
+      - text: Don’t log conversations at all
+        stars: 2
+        feedback: Nothing can leak, but you can’t debug or improve the bot either.
+        stats:
+          - label: Debugging
+            value: impossible
+            score: 10
+          - label: Privacy risk
+            value: none
+            score: 95
+        run:
+          events:
+            - node: app
+              title: Bad answer
+              ok: 2
+              t: 0:00
+              log: ⚠ no log to investigate
+              why: Safe, but blind.
+  - type: choice
+    label: Incident
+    title: Card numbers in the dashboard
+    body: Someone notices full card numbers in your monitoring tool’s log search. The logging change went out three weeks ago.
+    error: |-
+      log search: "4242 4242 4242 4242" → 318 matches since 26 Nov
+      sources: app logs, monitoring vendor, nightly backups
+    choices:
+      - text: Delete the matching lines from the app logs
+        stars: 1
+        feedback: Copies still sit in the monitoring vendor and in backups, and new ones keep arriving because the code still logs them.
+        run:
+          events:
+            - node: db
+              title: Partial cleanup
+              ok: 0
+              t: 0:00
+              log: "Error: 318 lines removed from app logs · still in vendor and backups · 12 new today"
+              why: The source is still leaking.
+      - text: Fix the code to redact first, purge every copy including the vendor and backups, then check access logs and follow your breach process
+        stars: 3
+        feedback: Stop the leak at the source, clean up every copy, find out who could have seen it, and involve whoever handles data breaches.
+        code: |-
+          1. Deploy redaction before logging
+          2. Purge: app logs, monitoring vendor, backups
+          3. Review who accessed the logs
+          4. Follow the breach process (legal, payment provider)
+        run:
+          events:
+            - node: app
+              title: Redaction deployed
+              ok: 1
+              t: 0:30
+              log: ✓ 0 new card numbers logged
+              why: Leak stopped.
+            - node: db
+              title: Purged
+              ok: 1
+              t: 1d
+              log: ✓ removed from logs, vendor and backups · access reviewed
+              why: Every copy handled.
+      - text: Turn off logging until someone has time to look
+        stars: 2
+        feedback: It stops new leaks, but the 318 existing copies stay where they are, and you lose all your debugging data.
+        run:
+          events:
+            - node: db
+              title: Logging off
+              ok: 2
+              t: 0:00
+              log: ⚠ new leaks stopped · 318 old copies remain
+              why: Half a fix.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Where should redaction happen?
+        answers:
+          - In the log viewer
+          - As early as possible, before logging or sending data on
+          - In the nightly backup
+        correct: 1
+        why: Redact once at the source so no copy ever has the raw value.
+      - q: The bot needs to look up an order. What should the model receive?
+        answers:
+          - The whole message, including the card number
+          - Only what it needs, like the order number
+          - Nothing
+        correct: 1
+        why: "Data minimisation: send only what the task needs."
+      - q: Why set a retention period on logs?
+        answers:
+          - Logs are slow
+          - Data you don’t keep can’t leak
+          - Vendors require it
+        correct: 1
+        why: Shorter retention means less data at risk.

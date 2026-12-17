@@ -1,0 +1,286 @@
+id: devsecops
+track: devops
+kind: ci
+title: Security basics
+summary: Least privilege, scanning, patching.
+minutes: 8
+xp: 150
+notebook: "CI checks: dependency audit, secret scan, image scan before deploy. Deploy with short-lived, narrowly scoped credentials (OIDC), not long-lived admin keys. Patch fast."
+explain:
+  question: Why use short-lived, narrowly scoped credentials for deploys instead of a long-lived admin key?
+  ideas:
+    - A leaked long-lived key keeps working until someone notices
+    - Short-lived tokens expire on their own within minutes
+    - A narrow scope limits what an attacker can do even with a valid token
+skills:
+  - Add dependency, secret and image scans to CI
+  - Deploy with short-lived credentials instead of stored admin keys
+  - Apply least privilege to CI tokens
+  - Respond to a critical vulnerability in a dependency
+links:
+  - title: "GitHub docs: Security hardening for GitHub Actions"
+    url: https://docs.github.com/en/actions/reference/security/secure-use
+steps:
+  - type: concept
+    title: Every step checks one more thing
+    body: "Most breaches don’t need clever hacking: a known bug in an old dependency, a key committed by mistake, or a CI token that can do far more than it should. CI can check for all three on every push, and deploys can use credentials that expire in minutes."
+    terms:
+      - term: Least privilege
+        meaning: Each person, service and token gets only the access it needs.
+      - term: CVE
+        meaning: A publicly known vulnerability with an ID, like CVE-2026-1234.
+      - term: Secret scanning
+        meaning: Searching commits for keys and passwords.
+      - term: OIDC
+        meaning: CI proves who it is and gets a short-lived cloud token, no stored key.
+  - type: build
+    title: Add security checks to CI
+    body: Order a pipeline that blocks known vulnerabilities and leaked keys before anything is deployed.
+    start:
+      - checkout
+      - install
+      - build
+      - deploy
+    goal: Dependencies, secrets and the image are scanned before a short-lived deploy.
+    predict: "Before you run it: would this pipeline stop a vulnerable or leaky change?"
+    intro:
+      - node: laptop
+        title: git push
+        ok: 1
+        t: 0/0
+        log: $ git push origin fix/cart
+        why: A pull request triggers the pipeline.
+    done:
+      title: Deployed safely
+      log: ✓ 0 critical vulnerabilities · 0 secrets · deployed with a 15-minute token
+      why: Each check would have stopped the deploy if something was wrong.
+    blocks:
+      - id: checkout
+        name: Check out code
+        code: "- uses: actions/checkout@v4"
+        log: ✓ checked out
+        why: Same first step as always.
+      - id: secrets
+        name: Scan for secrets
+        code: "- run: gitleaks detect --redact"
+        log: ✓ no secrets found in the diff
+        why: Catches keys before they reach main.
+        needs:
+          - id: checkout
+            log: "Error: nothing to scan"
+            why: Check out the code first.
+        missing: A committed key would reach main and the image.
+      - id: install
+        name: Install from the lockfile
+        code: "- run: npm ci"
+        log: ✓ installed exact versions from package-lock.json
+        why: Exact versions mean you know what you’re scanning.
+        needs:
+          - id: checkout
+            log: npm error Could not read package.json
+            why: Check out the code first.
+      - id: audit
+        name: Audit dependencies
+        code: "- run: npm audit --audit-level=high"
+        log: ✓ 0 high or critical vulnerabilities
+        why: Known CVEs in your dependencies fail the build.
+        needs:
+          - id: install
+            log: "Error: no lockfile installed to audit"
+            why: Install first so the audit sees the real dependency tree.
+        missing: A dependency with a known critical CVE could ship.
+      - id: build
+        name: Build the image
+        code: "- run: docker build -t shop:${{ github.sha }} ."
+        log: ✓ image built
+        why: Package the checked code.
+        needs:
+          - id: install
+            log: "sh: next: not found"
+            why: Dependencies must be installed before the build.
+      - id: scan
+        name: Scan the image
+        code: "- run: trivy image --severity CRITICAL --exit-code 1 shop:${{ github.sha }}"
+        log: "✓ base image: 0 critical"
+        why: The base image’s OS packages can have vulnerabilities too.
+        needs:
+          - id: build
+            log: "Error: image not found"
+            why: Build the image before scanning it.
+        missing: Vulnerabilities in the base image go unnoticed.
+      - id: deploy
+        name: Deploy with a short-lived token
+        code: |-
+          permissions: { id-token: write, contents: read }
+          - uses: aws-actions/configure-aws-credentials@v4
+            with: { role-to-assume: deploy-shop-only }
+        log: ✓ 15-minute token for role deploy-shop-only
+        why: "No stored admin key: CI gets a temporary token that can only deploy this app."
+        needs:
+          - id: build
+            log: "Error: no image to deploy"
+            why: Build first.
+          - id: audit
+            log: |-
+              ⚠ deployed without a dependency audit
+              Error: shipped lodash 4.17.15 (CVE, critical)
+            why: Scan before you ship.
+          - id: secrets
+            log: |-
+              ⚠ deployed without a secret scan
+              Error: image contains .env with DATABASE_URL
+            why: Scan for secrets before you ship.
+          - id: scan
+            log: |-
+              ⚠ deployed without an image scan
+              Error: base image has openssl CVE (critical)
+            why: Scan the image before you ship.
+  - type: choice
+    label: Ticket
+    title: The all-powerful CI key
+    body: "Security review: “Your GitHub Actions secrets hold an AWS admin access key, created two years ago. It can delete the production database.”"
+    choices:
+      - text: Keep the key but rotate it once a year
+        stars: 1
+        feedback: A leaked key is still an admin key for up to a year. Rotation shortens the window a little; it doesn’t limit what the key can do.
+        stats:
+          - label: Blast radius
+            value: everything
+            score: 5
+          - label: Lifetime
+            value: 1 year
+            score: 20
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Leaked key
+              ok: 0
+              t: 0:00
+              log: "Error: admin key used from 203.0.113.9 · DeleteDBInstance"
+              why: Admin means admin.
+      - text: "Switch to OIDC: CI assumes a role that can only deploy this app, with a 15-minute token"
+        stars: 3
+        feedback: No stored key to leak, and even a stolen token expires in minutes and can only deploy one service.
+        code: |-
+          permissions:
+            id-token: write
+          - uses: aws-actions/configure-aws-credentials@v4
+            with:
+              role-to-assume: arn:aws:iam::123:role/deploy-shop-only
+        stats:
+          - label: Blast radius
+            value: one service
+            score: 90
+          - label: Lifetime
+            value: 15 minutes
+            score: 95
+        run:
+          events:
+            - node: github
+              title: Assume role
+              ok: 1
+              t: 0:00
+              log: ✓ OIDC token → deploy-shop-only (expires 15 min)
+              why: Nothing long-lived stored anywhere.
+            - node: preview
+              title: Deployed
+              ok: 1
+              t: 0:40
+              log: ✓ deployed · token can’t touch the database
+              why: Least privilege.
+      - text: Move the admin key into a password manager and paste it into CI when needed
+        stars: 2
+        feedback: It’s stored more safely, but it’s still an admin key, and now deploys depend on someone copying it by hand.
+        stats:
+          - label: Blast radius
+            value: everything
+            score: 10
+          - label: Lifetime
+            value: long
+            score: 25
+        run:
+          events:
+            - node: github
+              title: Manual paste
+              ok: 2
+              t: 0:00
+              log: ⚠ key pasted into a workflow run log by mistake
+              why: Manual handling creates new leaks.
+  - type: choice
+    label: Incident
+    title: Critical CVE in a dependency
+    body: A critical vulnerability was announced in a library your app uses to parse uploaded files. Exploits are already public.
+    error: |-
+      npm audit
+      critical  Remote code execution in file-parser <2.4.1
+                fix available: npm install file-parser@2.4.1
+    choices:
+      - text: "Ignore it: the upload page is only used by staff"
+        stars: 1
+        feedback: Internal pages still face the internet, and staff accounts get phished. A public exploit for code execution is an emergency.
+        run:
+          target: prod
+          events:
+            - node: prod
+              title: Exploited
+              ok: 0
+              t: 2d
+              log: "Error: shell spawned from file-parser on web-3"
+              why: Attackers scan for exactly this.
+      - text: Upgrade to the fixed version, run the tests, deploy today, and keep the audit step blocking in CI
+        stars: 3
+        feedback: Patch fast, verify with tests, ship. The CI audit stops the vulnerable version from coming back.
+        code: |-
+          npm install file-parser@2.4.1
+          npm test
+          git commit -am "Upgrade file-parser (CVE fix)"
+        run:
+          events:
+            - node: github
+              title: Upgrade
+              ok: 1
+              t: 0:00
+              log: ✓ file-parser 2.4.1 · 48 tests passed
+              why: Tested.
+            - node: preview
+              title: Patched
+              ok: 1
+              t: 1:30
+              log: "✓ npm audit: 0 critical · deployed"
+              why: Closed the same day.
+      - text: Copy the library into your repo and patch it yourself
+        stars: 2
+        feedback: It might work today, but you now own a fork that won’t get future security fixes.
+        run:
+          events:
+            - node: github
+              title: Vendored fork
+              ok: 2
+              t: 0:00
+              log: ⚠ file-parser copied into src/vendor · no more upstream updates
+              why: You’re now its maintainer.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What does least privilege mean for a CI deploy token?
+        answers:
+          - It can do anything, to avoid failures
+          - It can only do what deploying needs
+          - It has no permissions
+        correct: 1
+        why: If it leaks, it can only do that one thing.
+      - q: Why scan the container image, not just npm dependencies?
+        answers:
+          - Images are larger
+          - The base image’s OS packages can have vulnerabilities too
+          - Docker requires it
+        correct: 1
+        why: Your app runs on top of the base image.
+      - q: A critical CVE with a public exploit affects your app. What now?
+        answers:
+          - Wait for the next release cycle
+          - Upgrade, test and deploy as soon as possible
+          - Ignore it if the page is internal
+        correct: 1
+        why: Public exploits get used quickly.
