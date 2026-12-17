@@ -3,18 +3,23 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Lesson, RunEvent, Step } from "@/lib/types";
-import { SIMS, type Simulator } from "@/lib/simulators";
+import type { Kind, Lesson, RunEvent, Setup, Step } from "@/lib/types";
+import { demoOf, SIMS, type Simulator } from "@/lib/simulators";
 import { useProgress, type QuizResult } from "@/lib/progress";
 import Timeline from "./Timeline";
+import { Bars, CacheExplore, RenderExplore } from "./Explore";
 
 const loading = () => <div className="grid h-full place-items-center text-sm text-mute">Loading 3D…</div>;
 const SCENES = {
   ci: dynamic(() => import("@/components/scene/PipelineScene"), { ssr: false, loading }),
   agent: dynamic(() => import("@/components/scene/AgentScene"), { ssr: false, loading }),
+  docker: dynamic(() => import("@/components/scene/DockerScene"), { ssr: false, loading }),
+  render: dynamic(() => import("@/components/scene/RenderScene"), { ssr: false, loading }),
+  cache: dynamic(() => import("@/components/scene/CacheScene"), { ssr: false, loading }),
 };
 
-type SceneCfg = { gates: string[]; target: "preview" | "prod"; bypassGates: boolean };
+export type SceneCfg = { gates: string[]; target: "preview" | "prod"; bypassGates: boolean; setup: Setup };
+export type Say = { text: string; bad: boolean } | null;
 const btn = "flex min-h-[50px] w-full items-center justify-center rounded-2xl bg-accent font-bold text-accent-ink disabled:opacity-40";
 const ghost = "flex min-h-[50px] w-full items-center justify-center rounded-2xl border border-line font-bold";
 
@@ -23,13 +28,15 @@ type NextLesson = { id: string; title: string } | null;
 export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; nextLesson: NextLesson }) {
   const sim = SIMS[lesson.kind];
   const Scene = SCENES[lesson.kind];
-  const FULL_GATES = useMemo(() => sim.all.map((s) => sim.steps[s].name), [sim]);
+  const demo = useMemo(() => demoOf(lesson.kind), [lesson.kind]);
+  const FULL_GATES = useMemo(() => (sim ? sim.all.map((s) => sim.steps[s].name) : []), [sim]);
   const [stepIdx, setStepIdx] = useState(0);
-  const [scene, setScene] = useState<SceneCfg>({ gates: FULL_GATES, target: "preview", bypassGates: false });
+  const [scene, setScene] = useState<SceneCfg>({ gates: FULL_GATES, target: "preview", bypassGates: false, setup: demo.setup });
   const [run, setRun] = useState<{ key: number; events: RunEvent[] } | null>(null);
   const [shown, setShown] = useState(0);
   const [running, setRunning] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
+  const [say, setSay] = useState<Say>(null);
   const [xp, setXp] = useState(0);
   const firstPicks = useRef<Record<number, number>>({});
   const setCurrent = useProgress((s) => s.setCurrent);
@@ -39,14 +46,15 @@ export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; n
     if (current?.lessonId === lesson.id && !completed[lesson.id] && current.step > 0) setStepIdx(current.step);
   }, [lesson.id]);
 
+  const apply = (cfg: Partial<SceneCfg>) => setScene((s) => ({ gates: cfg.gates ?? s.gates, target: cfg.target ?? "preview", bypassGates: cfg.bypassGates ?? false, setup: cfg.setup ?? s.setup }));
   const play = useCallback((events: RunEvent[], cfg: Partial<SceneCfg> = {}) => {
-    setScene((s) => ({ gates: cfg.gates ?? s.gates, target: cfg.target ?? "preview", bypassGates: cfg.bypassGates ?? false }));
-    setShown(0); setSelected(null); setRunning(true);
+    apply(cfg);
+    setShown(0); setSelected(null); setRunning(true); setSay(null);
     setRun({ key: Date.now(), events });
   }, []);
   const reset = useCallback((cfg: Partial<SceneCfg> = {}) => {
-    setScene((s) => ({ gates: cfg.gates ?? s.gates, target: cfg.target ?? "preview", bypassGates: cfg.bypassGates ?? false }));
-    setRun(null); setShown(0); setSelected(null); setRunning(false);
+    apply(cfg);
+    setRun(null); setShown(0); setSelected(null); setRunning(false); setSay(null);
   }, []);
   const onEvent = useCallback((i: number) => setShown(i + 1), []);
   const onDone = useCallback(() => { setRunning(false); setShown((n) => { setSelected(n - 1); return n; }); }, []);
@@ -56,10 +64,10 @@ export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; n
     const to = stepIdx + 1;
     setStepIdx(to);
     if (to < lesson.steps.length - 1) setCurrent(lesson.id, to);
-    reset({ gates: FULL_GATES });
+    reset({ gates: FULL_GATES, setup: demo.setup });
   };
   const recordPick = (stars: number) => { if (!(stepIdx in firstPicks.current)) firstPicks.current[stepIdx] = stars; };
-  const ctx = { sim, fullGates: FULL_GATES, play, reset, run, shown, running, selected, setSelected, next, recordPick, addXp: (n: number) => setXp((x) => x + n) };
+  const ctx: Ctx = { kind: lesson.kind, sim, demo, fullGates: FULL_GATES, setup: scene.setup, play, reset, setSay, run, shown, running, selected, setSelected, next, recordPick, addXp: (n: number) => setXp((x) => x + n) };
 
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
@@ -77,11 +85,13 @@ export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; n
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section className="relative h-[46vh] bg-[radial-gradient(ellipse_at_50%_40%,#1d3242,#0e1620_70%)] lg:h-auto lg:flex-1">
-          <Scene {...scene} run={run} shown={shown} onEvent={onEvent} onDone={onDone} />
+          <Scene {...scene} say={say} run={run} shown={shown} onEvent={onEvent} onDone={onDone} />
         </section>
         <aside className="w-full overflow-y-auto border-line p-5 lg:max-w-[460px] lg:border-l lg:p-7">
           {step.type === "concept" && <ConceptStep key={stepIdx} step={step} {...ctx} />}
           {step.type === "build" && <BuildStep key={stepIdx} step={step} {...ctx} />}
+          {step.type === "explore" && lesson.kind === "render" && <RenderExplore key={stepIdx} step={step} {...ctx} />}
+          {step.type === "explore" && lesson.kind === "cache" && <CacheExplore key={stepIdx} step={step} {...ctx} />}
           {step.type === "choice" && <ChoiceStep key={stepIdx} step={step} {...ctx} />}
           {step.type === "quiz" && <QuizStep key={stepIdx} step={step} lesson={lesson} nextLesson={nextLesson} firstPicks={firstPicks.current} {...ctx} />}
         </aside>
@@ -91,23 +101,24 @@ export default function LessonPlayer({ lesson, nextLesson }: { lesson: Lesson; n
 }
 
 function label(step: Step, i: number) {
-  const name = step.type === "concept" ? "Concept" : step.type === "build" ? "Build it" : step.type === "choice" ? step.label : "Quiz";
+  const name = step.type === "concept" ? "Concept" : step.type === "build" ? "Build it" : step.type === "explore" ? "Explore" : step.type === "choice" ? step.label : "Quiz";
   return `Step ${i + 1} of 5 · ${name}`;
 }
 
-type Ctx = {
-  sim: Simulator; fullGates: string[]; recordPick: (stars: number) => void;
-  play: (e: RunEvent[], cfg?: Partial<SceneCfg>) => void; reset: (cfg?: Partial<SceneCfg>) => void;
+export type Ctx = {
+  kind: Kind; sim?: Simulator; demo: { events: RunEvent[]; setup: Setup }; fullGates: string[]; setup: Setup; recordPick: (stars: number) => void;
+  play: (e: RunEvent[], cfg?: Partial<SceneCfg>) => void; reset: (cfg?: Partial<SceneCfg>) => void; setSay: (s: Say) => void;
   run: { key: number; events: RunEvent[] } | null; shown: number; running: boolean;
   selected: number | null; setSelected: (i: number) => void; next: () => void; addXp: (n: number) => void;
 };
 
-function ConceptStep({ step, sim, fullGates, play, run, shown, running, selected, setSelected, next }: Ctx & { step: Extract<Step, { type: "concept" }> }) {
-  useEffect(() => { play(sim.run(sim.all), { gates: fullGates }); }, [play, sim, fullGates]);
+function ConceptStep({ step, demo, fullGates, play, run, shown, running, selected, setSelected, next }: Ctx & { step: Extract<Step, { type: "concept" }> }) {
+  useEffect(() => { play(demo.events, { gates: fullGates, setup: demo.setup }); }, [play, demo, fullGates]);
   return (
     <>
       <h1 className="mb-2 font-display text-2xl font-bold">{step.title}</h1>
       <p className="mb-4 text-soft">{step.body}</p>
+      {step.code && <pre className="mb-4 overflow-x-auto rounded-xl border border-line bg-deep p-3 font-mono text-[13px] text-soft">{step.code}</pre>}
       {step.terms.length > 0 && (
         <>
           <h2 className="mb-2 text-sm font-semibold">Words you’ll use in this lesson</h2>
@@ -127,16 +138,18 @@ function ConceptStep({ step, sim, fullGates, play, run, shown, running, selected
   );
 }
 
-function BuildStep({ step, sim, play, reset, run, shown, running, selected, setSelected, next, addXp }: Ctx & { step: Extract<Step, { type: "build" }> }) {
+function BuildStep({ step, sim: maybeSim, play, reset, run, shown, running, selected, setSelected, next, addXp }: Ctx & { step: Extract<Step, { type: "build" }> }) {
+  const sim = maybeSim!;
   const [wf, setWf] = useState<string[]>(step.start);
   const [pred, setPred] = useState<boolean | null>(null);
-  useEffect(() => { reset({ gates: wf.map((s) => sim.steps[s].name) }); }, [wf, reset, sim]);
+  const cfg = (w: string[]) => ({ gates: w.map((s) => sim.steps[s].name), setup: sim.setup?.(w) });
+  useEffect(() => { reset(cfg(wf)); }, [wf, reset, sim]);
 
   const finished = !running && !!run && shown === run.events.length;
   const passed = finished && run!.events.every((e) => e.ok === 1);
   const failedOrWarned = finished && !passed;
   const edit = (f: (w: string[]) => string[]) => { setWf(f); setPred(null); };
-  const runIt = (guess: boolean) => { setPred(guess); play(sim.run(wf), { gates: wf.map((s) => sim.steps[s].name) }); };
+  const runIt = (guess: boolean) => { setPred(guess); play(sim.run(wf), cfg(wf)); };
 
   return (
     <>
@@ -150,9 +163,9 @@ function BuildStep({ step, sim, play, reset, run, shown, running, selected, setS
       <ol className="mb-3 space-y-1.5">
         {wf.map((s, i) => (
           <li key={s} className="flex items-center gap-2 rounded-xl border border-line bg-surface py-1 pl-3 pr-1 text-sm">
-            <span className="w-3 text-xs text-mute">{i + 1}</span><span className="flex-1">{sim.steps[s].name}</span>
-            <button aria-label={`Move ${sim.steps[s].name} up`} disabled={i === 0 || running} onClick={() => edit((w) => { const c = [...w]; [c[i - 1], c[i]] = [c[i], c[i - 1]]; return c; })} className="h-10 w-10 text-mute disabled:opacity-30">↑</button>
-            <button aria-label={`Remove ${sim.steps[s].name}`} disabled={running} onClick={() => edit((w) => w.filter((x) => x !== s))} className="h-10 w-10 text-mute">✕</button>
+            <span className="w-3 text-xs text-mute">{i + 1}</span><span className="flex-1 break-all">{sim.steps[s].name}</span>
+            <button aria-label={`Move ${sim.steps[s].name} up`} disabled={i === 0 || running} onClick={() => edit((w) => { const c = [...w]; [c[i - 1], c[i]] = [c[i], c[i - 1]]; return c; })} className="h-10 w-10 shrink-0 text-mute disabled:opacity-30">↑</button>
+            <button aria-label={`Remove ${sim.steps[s].name}`} disabled={running} onClick={() => edit((w) => w.filter((x) => x !== s))} className="h-10 w-10 shrink-0 text-mute">✕</button>
           </li>
         ))}
       </ol>
@@ -180,27 +193,34 @@ function BuildStep({ step, sim, play, reset, run, shown, running, selected, setS
   );
 }
 
-function ChoiceStep({ step, fullGates, recordPick, play, reset, running, run, shown, selected, setSelected, next, addXp }: Ctx & { step: Extract<Step, { type: "choice" }> }) {
+function ChoiceStep({ step, fullGates, recordPick, play, reset, setSay, running, run, shown, selected, setSelected, next, addXp }: Ctx & { step: Extract<Step, { type: "choice" }> }) {
   const [pick, setPick] = useState<number | null>(null);
   const [ran, setRan] = useState(false);
-  useEffect(() => { reset({ gates: fullGates, target: step.choices[0].run.target }); }, [step, reset, fullGates]);
-  useEffect(() => { if (pick !== null && !running && run) setRan(true); }, [running, run, pick]);
+  const base = useCallback(() => reset({ gates: fullGates, target: step.choices[0].run.target, setup: step.setup }), [reset, fullGates, step]);
+  useEffect(() => { base(); }, [base]);
   const c = pick !== null ? step.choices[pick] : null;
-  const retry = () => { setPick(null); setRan(false); reset({ gates: fullGates, target: step.choices[0].run.target }); };
+  useEffect(() => {
+    if (pick === null || running || !run) return;
+    setRan(true);
+    if (c?.say) setSay({ text: c.say, bad: c.stars < 3 });
+  }, [running, run, pick, c, setSay]);
+  const retry = () => { setPick(null); setRan(false); base(); };
 
   return (
     <>
       <h1 className="mb-2 font-display text-2xl font-bold">{step.title}</h1>
       <p className="mb-3 text-soft">{step.body}</p>
-      {step.error && <pre className="mb-3 overflow-x-auto rounded-xl border border-line bg-deep p-3 font-mono text-[13px] text-bad">{step.error}</pre>}
+      {step.error && <pre className="mb-3 overflow-x-auto whitespace-pre-wrap rounded-xl border border-line bg-deep p-3 font-mono text-[13px] text-bad">{step.error}</pre>}
+      {step.hint && <div className="mb-3 rounded-xl border border-l-4 border-line border-l-sky bg-surface px-3 py-2.5 text-sm text-soft">{step.hint}</div>}
       {step.choices.map((x, i) => {
         const state = ran ? (x.stars === 3 ? "border-ok bg-ok-tint" : i === pick ? "border-bad bg-bad-tint" : "border-line bg-surface") : i === pick ? "border-sky bg-surface" : "border-line bg-surface";
         return <button key={i} disabled={pick !== null} onClick={() => { setPick(i); recordPick(x.stars); }} className={`mb-2 block min-h-[52px] w-full rounded-2xl border-2 px-3.5 py-3 text-left ${state}`}>{x.text}</button>;
       })}
-      {c && !ran && <button className={btn} disabled={running} onClick={() => play(c.run.events, { gates: fullGates, target: c.run.target, bypassGates: c.run.bypassGates })}>{running ? "Running…" : "Run it"}</button>}
+      {c && !ran && <button className={btn} disabled={running} onClick={() => play(c.run.events, { gates: fullGates, target: c.run.target, bypassGates: c.run.bypassGates, setup: { ...step.setup, ...c.run.setup } })}>{running ? "Running…" : "Run it"}</button>}
       {c && ran && (
         <section className="mt-2 rounded-2xl border border-line bg-surface p-4">
           <h2 className="mb-1 font-display text-lg font-bold">{"★".repeat(c.stars)}{"☆".repeat(3 - c.stars)} {c.stars === 3 ? "Great call" : c.stars === 2 ? "Works, but…" : "Not quite"}</h2>
+          {c.stats.length > 0 && <Bars stats={c.stats} />}
           <p className="mb-2 text-soft">{c.feedback}</p>
           {c.code && <pre className="mb-3 overflow-x-auto rounded-xl border border-line bg-deep p-3 font-mono text-[13px] text-soft">{c.code}</pre>}
           <div className="flex gap-2">

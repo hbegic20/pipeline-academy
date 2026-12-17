@@ -1,0 +1,376 @@
+id: server-client-components
+track: next
+kind: render
+title: Server and Client Components
+summary: What runs where, and when to use “use client”.
+minutes: 8
+xp: 150
+notebook: '"use client" only where you need state or clicks. Data fetching and secrets stay in Server Components. Push the client boundary as far down the tree as you can.'
+skills:
+  - Say which components must be Client Components and why
+  - Keep secrets and database access in server code
+  - Push “use client” down the tree to ship less JavaScript
+  - Fix the “useState only works in Client Components” error
+links:
+  - title: "Next.js docs: Server and Client Components"
+    url: https://nextjs.org/docs/app/getting-started/server-and-client-components
+steps:
+  - type: concept
+    title: Where does your component run?
+    body: 'In Next.js every component is a Server Component by default (blue). It runs on the server, can read the database, and only its HTML reaches the browser. Add "use client" and it becomes a Client Component (gold): its JavaScript is also sent to the browser so it can handle clicks.'
+    code: |-
+      "use client"
+
+      export function LikeButton() {
+        const [liked, setLiked] = useState(false)
+        return <button onClick={() => setLiked(!liked)}>♥</button>
+      }
+    terms:
+      - term: Server Component
+        meaning: Runs only on the server. Can be async and read the database.
+      - term: Client Component
+        meaning: Also runs in the browser, so it can use state and events.
+      - term: '"use client"'
+        meaning: Marks a file, and everything it imports, as client code.
+      - term: Bundle
+        meaning: The JavaScript the browser downloads before the page is interactive.
+  - type: explore
+    title: "Your turn: split the page"
+    body: A beginner put "use client" on everything. Move each component to where it belongs, then load the page.
+    goal: everything works, and under 55 KB of JavaScript
+  - type: choice
+    label: Ticket
+    title: “Why is my key undefined?”
+    body: 'Ana, junior dev: “ProductList has "use client" and fetches from the database with DB_KEY. In the browser it says DB_KEY is undefined. How do I fix it?”'
+    error: |-
+      "use client"
+      const key = process.env.DB_KEY
+      → undefined in the browser
+    setup:
+      components:
+        - id: Header
+          side: s
+          kb: 8
+        - id: ProductList
+          side: c
+          kb: 24
+          err: true
+        - id: LikeButton
+          side: c
+          kb: 4
+    choices:
+      - text: Rename it to NEXT_PUBLIC_DB_KEY so the browser can read it
+        stars: 1
+        feedback: NEXT_PUBLIC_ variables are copied into the JavaScript bundle that every visitor downloads. Anyone can open DevTools and take your database key. Never do this with secrets.
+        say: Products loaded… and your DB key is now public.
+        stats:
+          - label: Security
+            value: key leaked
+            score: 5
+          - label: JS sent
+            value: +24 KB
+            score: 40
+        run:
+          setup:
+            components:
+              - id: Header
+                side: s
+                kb: 8
+              - id: ProductList
+                side: c
+                kb: 24
+              - id: LikeButton
+                side: c
+                kb: 4
+          events:
+            - node: browser
+              title: Request the page
+              ok: 1
+              t: 0.00s
+              log: GET /products
+              why: The browser asks for the page.
+            - node: server
+              title: Render on the server
+              ok: 1
+              t: 0.05s
+              log: ✓ Header
+              why: Only Header is a Server Component.
+            - node: browser
+              title: Download JavaScript
+              ok: 0
+              t: 0.60s
+              log: |-
+                68 KB bundle
+                Error: bundle contains NEXT_PUBLIC_DB_KEY=pg_live_8f2c…
+              why: Everything prefixed NEXT_PUBLIC_ is written into the browser bundle as plain text.
+      - text: "Make ProductList a Server Component: fetch on the server and render the list there"
+        stars: 3
+        feedback: Server Components can be async and read secrets safely, because their code never reaches the browser. Only the finished HTML is sent.
+        say: 24 products, fast and secure.
+        code: |-
+          export default async function ProductList() {
+            const products = await db.product.findMany()
+            return (
+              <ul>{products.map((p) => <li key={p.id}>{p.name}</li>)}</ul>
+            )
+          }
+        stats:
+          - label: Security
+            value: key stays private
+            score: 95
+          - label: JS sent
+            value: 0 KB
+            score: 95
+        run:
+          setup:
+            components:
+              - id: Header
+                side: s
+                kb: 8
+              - id: ProductList
+                side: s
+                kb: 24
+              - id: LikeButton
+                side: c
+                kb: 4
+          events:
+            - node: browser
+              title: Request the page
+              ok: 1
+              t: 0.00s
+              log: GET /products
+              why: The browser asks for the page.
+            - node: server
+              title: Render on the server
+              ok: 1
+              t: 0.05s
+              log: ✓ Header, ProductList
+              why: ProductList now runs only on the server, where DB_KEY exists.
+            - node: db
+              title: Read from the database
+              ok: 1
+              t: 0.12s
+              log: ✓ SELECT * FROM products · 24 rows
+              why: The query runs with the secret key, on the server.
+            - node: browser
+              title: HTML arrives
+              ok: 1
+              t: 0.40s
+              log: ✓ 24 products in the first paint
+              why: No spinner, no second request, no key in the browser.
+      - text: Create a route handler in app/api and call it from useEffect
+        stars: 2
+        feedback: It’s secure, because the key stays in the route handler, but the browser must download JavaScript, render, then make a second request. The user sees a spinner first.
+        say: Loading… (then products, 1.2 s later)
+        stats:
+          - label: Security
+            value: key private
+            score: 90
+          - label: Speed
+            value: extra round trip
+            score: 45
+        run:
+          setup:
+            components:
+              - id: Header
+                side: s
+                kb: 8
+              - id: ProductList
+                side: c
+                kb: 24
+              - id: LikeButton
+                side: c
+                kb: 4
+          events:
+            - node: browser
+              title: Request the page
+              ok: 1
+              t: 0.00s
+              log: GET /products
+              why: The browser asks for the page.
+            - node: browser
+              title: HTML arrives
+              ok: 2
+              t: 0.40s
+              log: "⚠ product list is empty: spinner"
+              why: ProductList renders nothing until its JavaScript runs.
+            - node: server
+              title: GET /api/products
+              ok: 1
+              t: 0.90s
+              log: ✓ route handler runs with DB_KEY
+              why: The second request goes to your route handler.
+            - node: db
+              title: Read from the database
+              ok: 1
+              t: 1.00s
+              log: ✓ 24 rows
+              why: Same query, one round trip later.
+            - node: browser
+              title: Products appear
+              ok: 2
+              t: 1.20s
+              log: ⚠ products shown after 1.2 s
+              why: It works, but the user waited for an extra trip that a Server Component avoids.
+  - type: choice
+    label: Incident
+    title: "Incident: the build is red"
+    body: "The build fails after a teammate added a mobile menu toggle to Header:"
+    error: |-
+      Error: useState only works in Client Components.
+      Add the "use client" directive at the top of the file.
+    setup:
+      components:
+        - id: Header
+          side: s
+          kb: 8
+          err: true
+        - id: ProductList
+          side: s
+          kb: 24
+        - id: LikeButton
+          side: c
+          kb: 4
+    choices:
+      - text: Add "use client" to the root layout so everything works
+        stars: 2
+        feedback: Marking the root layout as a client boundary pulls every component under it into the browser bundle. It works, but you lose the benefits of Server Components.
+        say: Menu works, but the page got heavy.
+        stats:
+          - label: JS sent
+            value: +60 KB
+            score: 20
+          - label: Menu works
+            value: yes
+            score: 90
+        run:
+          setup:
+            components:
+              - id: Header
+                side: c
+                kb: 8
+              - id: ProductList
+                side: c
+                kb: 24
+              - id: LikeButton
+                side: c
+                kb: 4
+          events:
+            - node: server
+              title: Build
+              ok: 1
+              t: 0:00
+              log: ✓ Compiled successfully
+              why: Every component is now a Client Component, so the error is gone.
+            - node: browser
+              title: Download JavaScript
+              ok: 2
+              t: 0.90s
+              log: "⚠ 104 KB: React 40 KB + Header + ProductList + LikeButton …"
+              why: ProductList and everything else now ship to the browser, and ProductList can no longer read the database.
+      - text: Move just the toggle into a small MenuButton client component and keep Header on the server
+        stars: 3
+        feedback: Push "use client" as far down the tree as you can. Header stays a Server Component and renders MenuButton, which is the only part that ships JavaScript.
+        say: Menu works, 3 KB of JS added.
+        code: |-
+          "use client"
+
+          export function MenuButton() {
+            const [open, setOpen] = useState(false)
+            return <button onClick={() => setOpen(!open)}>☰</button>
+          }
+        stats:
+          - label: JS sent
+            value: +3 KB
+            score: 92
+          - label: Menu works
+            value: yes
+            score: 90
+        run:
+          setup:
+            components:
+              - id: Header
+                side: s
+                kb: 8
+              - id: ProductList
+                side: s
+                kb: 24
+              - id: LikeButton
+                side: c
+                kb: 4
+              - id: MenuButton
+                side: c
+                kb: 3
+          events:
+            - node: server
+              title: Build
+              ok: 1
+              t: 0:00
+              log: ✓ Compiled successfully
+              why: Header is a Server Component again; it renders <MenuButton />.
+            - node: browser
+              title: Download JavaScript
+              ok: 1
+              t: 0.60s
+              log: "✓ 47 KB: React 40 KB + LikeButton 4 KB + MenuButton 3 KB"
+              why: Only the two interactive pieces ship JavaScript.
+      - text: Delete the mobile menu
+        stars: 1
+        feedback: The error is gone because the feature is gone. Understand the boundary instead of removing features.
+        say: Build passes. Mobile users can’t navigate.
+        stats:
+          - label: JS sent
+            value: 0 KB
+            score: 95
+          - label: Menu works
+            value: no
+            score: 5
+        run:
+          setup:
+            components:
+              - id: Header
+                side: s
+                kb: 8
+              - id: ProductList
+                side: s
+                kb: 24
+              - id: LikeButton
+                side: c
+                kb: 4
+          events:
+            - node: server
+              title: Build
+              ok: 1
+              t: 0:00
+              log: ✓ Compiled successfully
+              why: Nothing uses useState in Header any more.
+            - node: browser
+              title: Phone visitor
+              ok: 0
+              t: 0.40s
+              log: "Error: no navigation on screens under 768px"
+              why: The menu was the only way to navigate on phones.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Which of these must be a Client Component?
+        answers:
+          - A blog post list read from the database
+          - A like button that uses useState and onClick
+          - A static footer with links
+        correct: 1
+        why: Hooks like useState and event handlers like onClick need JavaScript in the browser, so that component needs "use client".
+      - q: Where can you safely use a secret API key?
+        answers:
+          - In a NEXT_PUBLIC_ environment variable
+          - In a Server Component, Server Action or route handler
+          - In a Client Component, if the file is private
+        correct: 1
+        why: Only server code keeps secrets private. Anything in a Client Component or a NEXT_PUBLIC_ variable ends up in the bundle everyone downloads.
+      - q: What does "use client" at the top of a file mean?
+        answers:
+          - This file and everything it imports become part of the browser bundle
+          - The component is never rendered on the server
+          - The page is no longer cached
+        correct: 0
+        why: '"use client" marks a boundary. Client Components are still pre-rendered to HTML on the server, but their code also ships to the browser so they can be interactive.'

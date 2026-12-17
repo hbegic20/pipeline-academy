@@ -1,0 +1,280 @@
+id: docker
+track: devops
+kind: docker
+title: Docker
+summary: Package the app with its environment.
+minutes: 9
+xp: 150
+notebook: "COPY package*.json → RUN npm ci → COPY . . → build, so code changes keep the install cached. Multi-stage builds keep images small. In a container, localhost is the container itself: reach others by service name."
+skills:
+  - Explain the difference between an image and a container
+  - Order a Dockerfile so rebuilds reuse the cache
+  - Shrink an image with a multi-stage build
+  - Connect containers to each other by service name
+links:
+  - title: "Docker docs: Dockerfile best practices"
+    url: https://docs.docker.com/build/building/best-practices/
+steps:
+  - type: concept
+    title: Image vs container
+    body: "Each line of a Dockerfile becomes a layer. Stacked together they form an image: your app plus everything it needs to run. A container is a running copy of that image. Watch a rebuild after a one-line code change: green layers come straight from cache, gold ones are rebuilt."
+    code: |-
+      FROM node:22-alpine
+      WORKDIR /app
+      COPY package*.json ./
+      RUN npm ci
+      COPY . .
+      RUN npm run build
+      CMD ["npm","start"]
+    terms:
+      - term: Dockerfile
+        meaning: "A recipe: one instruction per line that builds an image."
+      - term: Layer
+        meaning: What one instruction adds. Layers stack and are cached.
+      - term: Image
+        meaning: The finished stack of layers. Build once, run anywhere.
+      - term: Container
+        meaning: A running copy of an image. Start one or a hundred.
+  - type: build
+    title: Make rebuilds fast
+    body: Every code change triggers a rebuild that takes over a minute. Reorder the Dockerfile so a code change rebuilds in under 30 seconds.
+    start:
+      - from
+      - workdir
+      - src
+      - ci
+      - build
+      - cmd
+    goal: A code change rebuilds in under 30 seconds.
+  - type: choice
+    label: Ticket
+    title: The 1.3 GB image
+    body: "Leo, ops: “Our image is 1.3 GB. Every deploy spends 4 minutes just pulling it onto the servers.” How do you shrink it?"
+    hint: The tower in 3D is your image. Its height is its size. The orange slabs are npm ci and the build output.
+    setup:
+      containers: 2
+    choices:
+      - text: Rent bigger servers so the pull is faster
+        stars: 1
+        feedback: The image is still 1.3 GB on every server, every deploy, and every autoscaling event. You pay more and fix nothing.
+        say: Still pulling 1.3 GB…
+        stats:
+          - label: Image size
+            value: 1.3 GB
+            score: 10
+          - label: Deploy time
+            value: 3.5 min
+            score: 20
+          - label: Server cost
+            value: +40%
+            score: 25
+        run:
+          setup: {}
+          events:
+            - node: img
+              title: Image shop:latest
+              ok: 2
+              t: 0:00
+              log: ⚠ shop:latest · 1,321 MB
+              why: Nothing about the image changed.
+            - node: host
+              title: Pull onto 3 servers
+              ok: 0
+              t: 3:30
+              log: |-
+                Pulling shop:latest… 1.3 GB × 3 servers
+                Error: deploy took 3m 30s (budget 1m)
+              why: Faster machines download a little faster, but they still download every one of those 1,321 MB.
+      - text: Add RUN rm -rf node_modules at the end of the Dockerfile
+        stars: 2
+        feedback: "Look at the tower: a new layer appears and the size doesn’t change. Layers only stack. Deleting files in a later layer hides them, but they still exist in the layer below."
+        say: "Image: still 1,321 MB"
+        stats:
+          - label: Image size
+            value: 1.3 GB
+            score: 10
+          - label: Deploy time
+            value: 4 min
+            score: 15
+        run:
+          setup:
+            layers:
+              - from
+              - workdir
+              - pkg
+              - ci
+              - src
+              - build
+              - rm
+              - cmd
+          events:
+            - node: L6
+              title: RUN rm -rf node_modules
+              ok: 2
+              t: 0:03
+              log: |-
+                [7/8] RUN rm -rf node_modules
+                  rebuilt in 3s · layer size 0 B
+              why: This layer records that files were deleted. The layer below still contains all of node_modules.
+            - node: img
+              title: Image shop:latest
+              ok: 2
+              t: 0:03
+              log: ⚠ shop:latest · 1,321 MB
+              why: Same size as before. Every layer is still shipped.
+      - text: "Use a multi-stage build: build in one stage, copy only the output into a small runtime image"
+        stars: 3
+        feedback: The runtime image only gets the base and the built app. Dev dependencies and source code stay behind in the build stage. 1.3 GB becomes about 240 MB.
+        say: "Image: 240 MB ✓"
+        code: |-
+          FROM node:22-alpine AS build
+          WORKDIR /app
+          COPY package*.json ./
+          RUN npm ci
+          COPY . .
+          RUN npm run build
+
+          FROM node:22-alpine AS runner
+          WORKDIR /app
+          COPY --from=build /app/.next/standalone ./
+          CMD ["node","server.js"]
+        stats:
+          - label: Image size
+            value: 240 MB
+            score: 85
+          - label: Deploy time
+            value: 45 s
+            score: 85
+        run:
+          setup:
+            layers:
+              - rt
+              - workdir
+              - out
+              - cmd
+          events:
+            - node: L0
+              title: FROM node:22-alpine AS runner
+              ok: 1
+              t: 0:00
+              log: ✓ fresh stage · 180 MB
+              why: A new, clean stage. Nothing from the build stage comes along unless you copy it.
+            - node: L2
+              title: COPY --from=build …/standalone
+              ok: 1
+              t: 0:01
+              log: ✓ 60 MB copied from the build stage
+              why: "Only the built app moves over: no dev dependencies, no source code."
+            - node: img
+              title: Image shop:latest
+              ok: 1
+              t: 0:01
+              log: ✓ shop:latest · 240 MB
+              why: About a fifth of the size. Pulls take seconds, not minutes.
+  - type: choice
+    label: Incident
+    title: Works on my machine
+    body: "The app works with npm run dev on your laptop. In a container, it crashes on start:"
+    error: |-
+      Error: connect ECONNREFUSED 127.0.0.1:5432
+          at TCPConnectWrap.afterConnect
+    setup:
+      containers: 1
+      db: true
+    choices:
+      - text: Keep DATABASE_URL=postgres://localhost:5432, it works on my laptop
+        stars: 1
+        feedback: Inside a container, localhost means the container itself. There’s no Postgres in there, so the request bounces straight back.
+        say: ECONNREFUSED 127.0.0.1:5432
+        run:
+          setup: {}
+          events:
+            - node: C0
+              title: Container starts
+              ok: 1
+              t: 0:00
+              log: |-
+                $ docker run shop
+                ✓ Ready on :3000
+              why: The app itself starts fine.
+            - node: C0
+              title: Connect to localhost:5432
+              ok: 0
+              t: 0:01
+              log: "Error: connect ECONNREFUSED 127.0.0.1:5432"
+              why: localhost is this container. Postgres runs in a different container, so nothing answers on port 5432 here.
+      - text: Install Postgres inside the app container too
+        stars: 2
+        feedback: It starts, but two programs now share one container, and the data is lost every time the container is replaced on deploy. One process per container.
+        say: Started. Data is wiped on every deploy.
+        run:
+          setup:
+            fat: true
+            db: false
+          events:
+            - node: C0
+              title: Container starts
+              ok: 1
+              t: 0:00
+              log: ✓ Ready on :3000 · postgres listening on 5432
+              why: Both programs run in one container.
+            - node: C0
+              title: Next deploy
+              ok: 2
+              t: 2:00
+              log: ⚠ container replaced · database is empty
+              why: Containers are thrown away and replaced on every deploy. Anything written inside them goes too.
+      - text: "Run Postgres as its own container and connect to it by service name: postgres://db:5432"
+        stars: 3
+        feedback: Containers on the same network reach each other by service name. The app container finds “db”, and the data lives in a volume that survives redeploys.
+        say: Connected to db:5432 ✓
+        code: |-
+          services:
+            app:
+              build: .
+              environment:
+                DATABASE_URL: postgres://db:5432/shop
+            db:
+              image: postgres:17
+              volumes: [dbdata:/var/lib/postgresql/data]
+          volumes:
+            dbdata:
+        run:
+          setup: {}
+          events:
+            - node: C0
+              title: Container starts
+              ok: 1
+              t: 0:00
+              log: ✓ Ready on :3000
+              why: The app starts in its own container.
+            - node: db
+              title: Connect to db:5432
+              ok: 1
+              t: 0:01
+              log: ✓ connected to postgres://db:5432/shop
+              why: Docker’s network turns the service name db into the database container’s address.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What is the difference between an image and a container?
+        answers:
+          - They are the same thing
+          - An image is the template; a container is a running instance of it
+          - A container is a compressed image
+        correct: 1
+        why: You build an image once and start as many containers from it as you need, on any server.
+      - q: Why copy package*.json and run npm ci before COPY . . ?
+        answers:
+          - So npm ci stays cached when only source code changes
+          - Docker requires it
+          - It makes the image smaller
+        correct: 0
+        why: Docker rebuilds every layer after the first one that changed. Source code changes often, dependencies rarely.
+      - q: Inside a container, what does localhost mean?
+        answers:
+          - Your laptop
+          - The server the container runs on
+          - The container itself
+        correct: 2
+        why: Each container has its own network. To reach another container, use its service name, like db.

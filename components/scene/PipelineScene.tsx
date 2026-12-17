@@ -4,7 +4,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, OrbitControls, RoundedBox } from "@react-three/drei";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import type { RunEvent } from "@/lib/types";
+import type { RunEvent, Setup } from "@/lib/types";
 
 export const C = { sky: "#7cc4ff", gold: "#ffd36b", ok: "#5fd3a3", bad: "#ff5a3c", plinth: "#24384a", metal: "#3a5064", dark: "#1b1f24", floor: "#1a2a38", idle: "#6b7f91", ink: "#eef3f7" };
 
@@ -14,6 +14,8 @@ export type SceneProps = {
   target?: "preview" | "prod";
   bypassGates?: boolean;
   run: SceneRun | null;
+  setup?: Setup;
+  say?: { text: string; bad: boolean } | null;
   onEvent: (index: number) => void;
   onDone: () => void;
 };
@@ -22,6 +24,14 @@ export function Label({ children, color = C.ink, y = 2.6 }: { children: React.Re
   return (
     <Html position={[0, y, 0]} center style={{ pointerEvents: "none" }}>
       <span className="whitespace-nowrap rounded-md border border-line bg-bg/85 px-2 py-0.5 text-xs font-semibold" style={{ color }}>{children}</span>
+    </Html>
+  );
+}
+
+export function Bubble({ text, bad, at }: { text: string; bad: boolean; at: [number, number, number] }) {
+  return (
+    <Html position={at} center style={{ pointerEvents: "none" }}>
+      <div className={`max-w-[230px] -translate-y-full rounded-xl px-2.5 py-2 text-[13px] leading-snug shadow-[0_6px_20px_rgba(0,0,0,0.5)] ${bad ? "bg-[#ffd9cf]" : "bg-ink"} text-bg`}>{text}</div>
     </Html>
   );
 }
@@ -35,7 +45,7 @@ export function Plinth({ r = 1.1 }: { r?: number }) {
   );
 }
 
-function Laptop() {
+export function Laptop() {
   return (
     <group>
       <Plinth r={1.4} />
@@ -165,7 +175,7 @@ export function Commit({ run, pos, onEvent, onDone }: { run: SceneRun | null; po
     const dur = still ? 0 : Math.max(0.35, s.from.distanceTo(to) / 7);
     s.t = s.t >= 1 && s.i === 0 && s.from.equals(to) ? 1 : Math.min(1, s.t + (dur ? dt / dur : 1));
     m.position.lerpVectors(s.from, to, s.t);
-    m.position.y = 0.6 + Math.sin(s.t * Math.PI) * 0.8;
+    m.position.y += Math.sin(s.t * Math.PI) * 0.8;
     m.rotation.y += dt * 3;
     if (s.t < 1) return;
     onEvent(s.i);

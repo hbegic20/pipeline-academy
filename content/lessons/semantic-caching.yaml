@@ -1,0 +1,354 @@
+id: semantic-caching
+track: ai
+kind: cache
+title: Semantic caching
+summary: Reuse answers to similar questions.
+minutes: 7
+xp: 150
+notebook: "Same meaning → cached answer, no LLM call. Each cached answer remembers its source documents: drop it when they change, with a TTL as a safety net. Never share a cache for personal or live data."
+skills:
+  - Explain how a semantic cache matches questions by meaning
+  - Estimate savings from a cache hit rate
+  - Cut an LLM bill without lowering answer quality
+  - Keep cached answers fresh when source documents change
+links:
+  - title: Building with the Claude API (Anthropic Academy, free)
+    url: https://academy.claude.com/courses/building-with-the-claude-api
+steps:
+  - type: concept
+    title: Same question, no LLM call
+    body: "A semantic cache sits in front of the LLM. Gold requests are cache hits: a question with the same meaning was answered before, so the saved answer comes straight back. Blue ones are misses and go on to the LLM."
+    terms:
+      - term: Semantic cache
+        meaning: Saves answers and finds them again by meaning, not exact text.
+      - term: Embedding
+        meaning: A list of numbers that captures what a text means. Similar meaning, similar numbers.
+      - term: Cache hit
+        meaning: "A saved answer is reused: about 40 ms and no LLM cost."
+      - term: Hit rate
+        meaning: The share of questions the cache can answer.
+  - type: explore
+    title: "Try it: change the hit rate"
+    body: Move the slider and watch the traffic. Every hit is an LLM call you don’t pay for.
+    goal: get the cost under $0.80 per 1,000 questions
+  - type: choice
+    label: Ticket
+    title: The bill tripled
+    body: "Dan, CTO: “Our AI bill went from $4k to $12k a month. Logs show 60% of questions are near-repeats like ‘how many vacation days do I get?’ Get us under $5k without hurting quality.”"
+    setup:
+      nodes: &a2
+        - user
+        - server
+        - llm
+        - db
+        - docs
+      traffic: 0
+    choices:
+      - text: Add a semantic cache in front of the LLM
+        stars: 3
+        feedback: "Most requests now stop at the cache and come straight back: no LLM call, almost no cost. New questions still take the full path. Estimated bill: about $4.8k."
+        say: 25 vacation days (cached, 40 ms).
+        stats:
+          - label: Bill
+            value: $4.8k
+            score: 80
+          - label: Speed
+            value: fast
+            score: 90
+          - label: Quality
+            value: same
+            score: 85
+        run:
+          setup:
+            nodes: &a1
+              - user
+              - server
+              - llm
+              - db
+              - docs
+              - cache
+            traffic: 65
+          events:
+            - node: user
+              title: A question
+              ok: 1
+              t: 0.0s
+              log: 'User: "Vacation days I get?"'
+              why: A near-repeat of a question many employees ask.
+            - node: server
+              title: Your server
+              ok: 1
+              t: 0.0s
+              log: POST /api/ask
+              why: The server checks the cache first.
+            - node: cache
+              title: Cache hit
+              ok: 1
+              t: 0.03s
+              log: ✓ similarity 0.95 to “How many vacation days do I get?” · HIT
+              why: Same meaning as a question answered earlier today.
+            - node: user
+              title: Instant answer
+              ok: 1
+              t: 0.04s
+              log: ✓ "25 vacation days a year." · 40 ms · $0
+              why: No LLM call. With about 60% hits, the bill falls by about 60%.
+      - text: Switch everything to the cheapest model
+        stars: 2
+        feedback: The bill drops, but every answer gets worse, including the hard questions. The repeats were the real waste.
+        say: You get days. (unclear)
+        stats:
+          - label: Bill
+            value: $3.9k
+            score: 85
+          - label: Speed
+            value: fast
+            score: 75
+          - label: Quality
+            value: worse
+            score: 35
+        run:
+          setup:
+            traffic: 0
+          events:
+            - node: user
+              title: A question
+              ok: 1
+              t: 0.0s
+              log: 'User: "Vacation days I get?"'
+              why: A near-repeat of a question many employees ask.
+            - node: server
+              title: Your server
+              ok: 1
+              t: 0.0s
+              log: POST /api/ask
+              why: Every question still goes to a model.
+            - node: db
+              title: Find HR passages
+              ok: 1
+              t: 0.1s
+              log: ✓ 4 chunks from vacation-policy.md
+              why: Retrieval is unchanged.
+            - node: llm
+              title: Small model answers
+              ok: 2
+              t: 0.8s
+              log: ⚠ small model · $0.0004 · 0.8 s
+              why: Cheaper per call, but it often misses details in the passages.
+            - node: user
+              title: Vague answer
+              ok: 2
+              t: 0.8s
+              log: ⚠ "You get days, depending on policy."
+              why: Users ask again, which adds back some of the cost.
+      - text: Block users after 5 questions a day
+        stars: 1
+        feedback: Cost goes down because the product got worse. Fix the waste, not the usage.
+        say: Daily limit reached.
+        stats:
+          - label: Bill
+            value: $6k
+            score: 55
+          - label: Speed
+            value: same
+            score: 60
+          - label: Quality
+            value: blocked
+            score: 20
+        run:
+          setup:
+            traffic: 0
+          events:
+            - node: user
+              title: A question
+              ok: 1
+              t: 0.0s
+              log: 'User: "Vacation days I get?"'
+              why: A near-repeat of a question many employees ask.
+            - node: server
+              title: Rate limit
+              ok: 0
+              t: 0.0s
+              log: "Error: 429 Too Many Requests · daily limit of 5 reached"
+              why: The employee gets no answer at all.
+  - type: choice
+    label: Incident
+    title: "Incident: stale answers"
+    body: "Alert from HR: the vacation policy changed yesterday from 25 to 28 days. Employees keep getting “25 days” from the bot."
+    hint: The cache still holds the old answer, so the new policy never reaches users. The red requests are stale hits.
+    setup:
+      nodes: *a1
+      traffic: 70
+      stale: true
+      docsChanged: true
+    choices:
+      - text: Remove the cache completely
+        stars: 1
+        feedback: Correct answers again, but the bill jumps back to $12k. You threw away the fix instead of repairing it.
+        say: 28 vacation days (2.1 s).
+        stats:
+          - label: Bill
+            value: $12k
+            score: 15
+          - label: Freshness
+            value: fresh
+            score: 90
+        run:
+          setup:
+            nodes: *a2
+            traffic: 0
+            stale: false
+            docsChanged: false
+          events:
+            - node: user
+              title: A question
+              ok: 1
+              t: 0.0s
+              log: 'User: "Vacation days I get?"'
+              why: A near-repeat of a question many employees ask.
+            - node: server
+              title: Your server
+              ok: 1
+              t: 0.0s
+              log: POST /api/ask
+              why: No cache any more.
+            - node: db
+              title: Find HR passages
+              ok: 1
+              t: 0.1s
+              log: ✓ vacation-policy.md (updated)
+              why: Retrieval finds the new policy.
+            - node: llm
+              title: LLM call
+              ok: 2
+              t: 2.1s
+              log: ⚠ $0.002 · 2.1 s for every question
+              why: Every repeat costs a full call again.
+            - node: user
+              title: Answer
+              ok: 1
+              t: 2.1s
+              log: ✓ "28 vacation days a year."
+              why: Correct, slow and expensive.
+      - text: Clear the whole cache every minute
+        stars: 2
+        feedback: Fresh answers, but almost nothing stays cached long enough to help. Savings mostly disappear.
+        say: 28 vacation days (mostly 2 s).
+        stats:
+          - label: Bill
+            value: $10k
+            score: 30
+          - label: Freshness
+            value: fresh
+            score: 90
+        run:
+          setup:
+            traffic: 10
+            stale: false
+            docsChanged: false
+          events:
+            - node: user
+              title: A question
+              ok: 1
+              t: 0.0s
+              log: 'User: "Vacation days I get?"'
+              why: A near-repeat of a question many employees ask.
+            - node: server
+              title: Your server
+              ok: 1
+              t: 0.0s
+              log: POST /api/ask
+              why: The server checks the cache.
+            - node: cache
+              title: Cache miss
+              ok: 2
+              t: 0.0s
+              log: ⚠ cache cleared 12 s ago · MISS
+              why: The cache is almost always empty.
+            - node: llm
+              title: LLM call
+              ok: 1
+              t: 2.0s
+              log: ✓ "28 vacation days a year."
+              why: Fresh, but paid for again and again.
+            - node: user
+              title: Answer
+              ok: 1
+              t: 2.0s
+              log: ✓ 28 days · 2 s
+              why: Right answer, little saving.
+      - text: Invalidate cached answers when their source document changes, and add a TTL as a safety net
+        stars: 3
+        feedback: "This is how real systems do it: each cached answer remembers which documents it came from. When a document changes, only those answers are dropped. A TTL (time to live, such as 24 hours) catches anything missed."
+        say: 28 vacation days (cached again, 40 ms).
+        code: |-
+          cache.set(question, answer, { sources: ["vacation-policy.md"], ttl: "24h" })
+
+          onDocumentChanged((doc) => cache.deleteBySource(doc.id))
+        stats:
+          - label: Bill
+            value: $4.8k
+            score: 80
+          - label: Freshness
+            value: fresh
+            score: 90
+        run:
+          setup:
+            traffic: 70
+            stale: false
+            docsChanged: false
+          events:
+            - node: docs
+              title: Policy updated
+              ok: 1
+              t: 0.0s
+              log: ✓ vacation-policy.md changed → drop 14 cached answers
+              why: Only answers built from that document are removed. Everything else stays cached.
+            - node: user
+              title: A question
+              ok: 1
+              t: 1.0s
+              log: 'User: "Vacation days I get?"'
+              why: A near-repeat of a question many employees ask.
+            - node: cache
+              title: Cache miss
+              ok: 1
+              t: 1.0s
+              log: MISS (answer was dropped)
+              why: The first question after the change takes the full path.
+            - node: llm
+              title: LLM call
+              ok: 1
+              t: 3.0s
+              log: ✓ "28 vacation days a year."
+              why: Built from the new policy, then saved.
+            - node: user
+              title: Next person asks
+              ok: 1
+              t: 6.0s
+              log: ✓ cached again · 40 ms · "28 vacation days a year."
+              why: Fresh and cheap again.
+  - type: quiz
+    title: Recap
+    questions:
+      - q: What makes a semantic cache different from a normal cache?
+        answers:
+          - It matches questions by meaning, not exact text
+          - It stores answers on the user’s phone
+          - It makes the LLM itself faster
+        correct: 0
+        why: “How many vacation days?” and “Vacation days I get?” are different text but the same meaning, so both hit the cache.
+      - q: When is caching LLM answers a bad idea?
+        answers:
+          - When many users ask the same thing
+          - When every answer depends on the user’s private, changing data
+          - When the LLM is expensive
+        correct: 1
+        why: If answers depend on personal or live data (“my order status”), a shared cache would serve stale or someone else’s answer.
+      - q: Your cache hit rate is 70%. Roughly how many LLM calls do you save?
+        answers:
+          - 30%
+          - 70%
+          - 100%
+        correct: 1
+        why: Every hit is an LLM call you don’t make, so 70% hits means about 70% fewer calls.

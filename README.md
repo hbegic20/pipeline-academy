@@ -37,6 +37,10 @@ components/
   lesson/Timeline.tsx       "replay and explain": every event, its log, why, and the line behind it
   scene/PipelineScene.tsx   React Three Fiber scene: laptop, repo, gates, preview, production (+ shared Stage, Label, Pipe, Commit)
   scene/AgentScene.tsx      LLM tool-use loop: customer, your app (MCP client), Claude, MCP server, orders DB
+  scene/DockerScene.tsx     Docker: image tower of layers, Docker host and containers
+  scene/RenderScene.tsx     Next.js: browser, server and database with Server (blue) and Client (gold) component cubes
+  scene/CacheScene.tsx      Semantic caching: user app, server, LLM, vector DB, documents, cache, live traffic
+  lesson/Explore.tsx        explore steps: Server/Client toggles and the cache hit-rate slider
 content/lessons/*.yaml      one file per lesson: text, choices and scripted runs
 lib/
   types.ts                  lesson schema (zod); a bad lesson file fails the build
@@ -44,11 +48,14 @@ lib/
   simulators/index.ts       picks a lesson's rules engine from its `kind`
   simulators/ci.ts          the CI rules engine: decides pass or fail, never AI
   simulators/agent.ts       the LLM + MCP rules engine: tool_use needs a tool_result, tools must be listed, and so on
+  simulators/docker.ts      Docker layer cache rules: rebuild from the first changed layer
+  simulators/render.ts      Server/Client Components: JS bundle size, what breaks, where data is fetched
+  simulators/cache.ts       cache hit rate → cost and latency
 ```
 
 ## Adding a lesson
 
-1. Copy a lesson in `content/lessons/` and change the text, choices and run events. `kind` (`ci` or `agent`) picks the scene and rules engine; `links` adds a "Go deeper" list to the end screen.
+1. Copy a lesson in `content/lessons/` and change the text, choices and run events. `kind` (`ci`, `agent`, `docker`, `render` or `cache`) picks the scene and rules engine; `links` adds a "Go deeper" list to the end screen.
 2. Add its id to a track in `app/page.tsx`.
 3. `npm run build` validates it.
 
