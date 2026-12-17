@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* Tokens from the AI Architecture Quest design system. Colour = meaning:
+   sky = request / server side, gold = cached or shipped to the browser,
+   accent = the one thing to look at, ok = passed, bad = failed. */
+@theme {
+  --color-bg: #0e1620;
+  --color-surface: #17222d;
+  --color-deep: #0b1117;
+  --color-line: #2a3a49;
+  --color-ink: #eef3f7;
+  --color-soft: #d5e0e8;
+  --color-mute: #9db0c0;
+  --color-accent: #ff5a3c;
+  --color-accent-ink: #1a0b07;
+  --color-sky: #7cc4ff;
+  --color-gold: #ffd36b;
+  --color-ok: #5fd3a3;
+  --color-bad: #ff8a73;
+  --color-ok-tint: #13302a;
+  --color-bad-tint: #33201c;
+  --font-display: "Space Grotesk", Inter, system-ui, sans-serif;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+
+html, body { height: 100%; }
+body { background: var(--color-bg); color: var(--color-ink); font-family: var(--font-sans); }
+:focus-visible { outline: 3px solid var(--color-sky); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

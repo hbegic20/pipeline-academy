@@ -1,0 +1,114 @@
+# One lesson = one file. The engine reads it; no code changes needed to add lessons.
+id: ci-github-actions
+track: devops
+title: CI with GitHub Actions
+summary: Build a pipeline, break it, fix it.
+minutes: 8
+xp: 150
+skills:
+  - Read a GitHub Actions workflow and say what each step does
+  - Find why a CI run failed from its log
+  - Order checkout, setup, install, lint, test and build correctly
+  - Turn CI into a gate with branch protection
+
+steps:
+  - type: concept
+    title: What happens after git push?
+    body: Watch one commit travel through the pipeline. Each gate is one step in your workflow. Green means the step passed; the commit only reaches the preview if every gate is green.
+    terms:
+      - { term: "Workflow", meaning: "A YAML file in .github/workflows that says what to run and when." }
+      - { term: "Runner", meaning: "A fresh, empty machine GitHub starts for every run." }
+      - { term: "Step", meaning: "One command in the workflow. Each is a gate in the scene." }
+      - { term: "Check", meaning: "The green ✓ or red ✗ a pull request shows when CI finishes." }
+
+  - type: build
+    title: Build the workflow
+    body: A teammate started with three steps. Run it, read what breaks, and add what’s missing.
+    start: [install, test, build]
+    goal: Every step passes, including lint, test and build.
+
+  - type: choice
+    label: Ticket
+    title: Main keeps breaking
+    body: "Mila, team lead: “Production broke twice this week. People push straight to main, and some forget to run the tests.” What do you set up?"
+    choices:
+      - text: Ask everyone to run the tests on their laptop before pushing
+        stars: 1
+        feedback: Rules that rely on memory fail on busy days. Nothing stops a broken commit from reaching production.
+        run:
+          target: prod
+          bypassGates: true
+          events:
+            - { node: laptop, title: "git push origin main", ok: 1, t: "0:00", log: "$ git push origin main", why: "This commit has a bug in the cart total." }
+            - { node: github, title: "Pushed to main", ok: 1, t: "0:01", log: No checks configured for main., why: "Nothing on GitHub checks the commit." }
+            - { node: prod, title: "Deployed to production", ok: 0, t: "0:40", log: "GET /cart  500 Internal Server Error", why: "The bug reached real users." }
+      - text: Add the CI workflow, but keep allowing direct pushes to main
+        stars: 2
+        feedback: CI reports the failure, but only after the broken code is already deployed. It tells you; it doesn’t protect you.
+        run:
+          target: prod
+          bypassGates: true
+          events:
+            - { node: laptop, title: "git push origin main", ok: 1, t: "0:00", log: "$ git push origin main", why: "This commit has a bug in the cart total." }
+            - { node: github, title: "Pushed to main", ok: 1, t: "0:01", log: CI started on main (in parallel), why: "The deploy doesn’t wait for CI because nothing requires it to." }
+            - { node: prod, title: "Deployed to production", ok: 0, t: "0:40", log: "GET /cart  500 Internal Server Error", why: "Two minutes later CI turns red, but production is already broken." }
+      - text: Protect main so changes only arrive through pull requests, and the CI check must pass before merging
+        stars: 3
+        feedback: Branch protection turns CI from a report into a gate. A failing test blocks the merge, so production never sees the broken commit.
+        code: "Settings › Branches › Protect “main”\n  ☑ Require a pull request before merging\n  ☑ Require status checks: CI / check"
+        run:
+          target: prod
+          events:
+            - { node: laptop, title: "git push (pull request)", ok: 1, t: "0:00", log: "$ git push origin fix/cart", why: "The change goes to a branch with a pull request." }
+            - { node: github, title: "Workflow triggered", ok: 1, t: "0:01", log: "Run CI · pull_request #43", why: "Branch protection requires this check." }
+            - { node: g0, title: "Check out code", ok: 1, t: "0:05", log: ✓ Checked out, why: "Same pipeline as before." }
+            - { node: g1, title: "Set up Node 22", ok: 1, t: "0:14", log: ✓ Node.js v22, why: "Same pipeline as before." }
+            - { node: g2, title: "Install deps", ok: 1, t: "0:32", log: added 412 packages, why: "Same pipeline as before." }
+            - { node: g3, title: "Lint", ok: 1, t: "0:41", log: ✓ No warnings, why: "Same pipeline as before." }
+            - { node: g4, title: "Test", ok: 0, t: "0:58", log: "FAIL tests/cart.test.ts\nexpected total 42.00, received NaN", why: "The test caught the bug. The Merge button is disabled, so production stays green." }
+
+  - type: choice
+    label: Incident
+    title: Red only in CI
+    body: The tests pass on your laptop but fail in CI.
+    error: "Error: Missing environment variable DATABASE_URL"
+    choices:
+      - text: Commit the .env file so CI can read it
+        stars: 1
+        feedback: CI turns green, but your database password is now in Git history forever, readable by everyone with repo access.
+        run:
+          events:
+            - { node: laptop, title: "git push", ok: 1, t: "0:00", log: "+ .env\n+ DATABASE_URL=postgres://admin:S3cret!@db/shop", why: "The password is now in Git history. You would have to rotate it." }
+            - { node: preview, title: "Checks passed", ok: 2, t: "1:35", log: ✓ All checks have passed, why: "Green for the wrong reason." }
+      - text: Remove the test step until it’s fixed
+        stars: 1
+        feedback: Green again, but you just turned off your safety net. The next bug goes straight to users.
+        run:
+          events:
+            - { node: laptop, title: "git push", ok: 1, t: "0:00", log: "- run: npm test (removed)", why: "Nothing tests the code any more." }
+            - { node: preview, title: "Checks passed", ok: 2, t: "1:20", log: ⚠ No tests ran, why: "Green only means every step you kept passed." }
+      - text: Add DATABASE_URL as a GitHub Actions secret and pass it to the job
+        stars: 3
+        feedback: Secrets are encrypted, hidden in logs, and only given to the workflow at run time.
+        code: "jobs:\n  check:\n    env:\n      DATABASE_URL: ${{ secrets.DATABASE_URL }}"
+        run:
+          events:
+            - { node: laptop, title: "git push", ok: 1, t: "0:00", log: "+ env: DATABASE_URL: ${{ secrets.DATABASE_URL }}", why: "The workflow now asks GitHub for the secret at run time." }
+            - { node: g4, title: "Test", ok: 1, t: "0:58", log: ✓ 48 tests passed, why: "The runner received the secret; logs show it as ***." }
+            - { node: preview, title: "Preview deployed", ok: 1, t: "1:35", log: ✓ All checks have passed, why: "Green, and no secrets in Git." }
+
+  - type: quiz
+    title: Recap
+    questions:
+      - q: Why does almost every workflow start with actions/checkout?
+        answers: [The runner starts as an empty machine without your code, It installs Node.js, It logs the runner into GitHub]
+        correct: 0
+        why: Each run gets a fresh machine. Without checkout there is no package.json to install from.
+      - q: What makes CI actually protect the main branch?
+        answers: [Running it on every push, Branch protection that requires the CI check to pass, Sending results to Slack]
+        correct: 1
+        why: CI only reports. Branch protection turns that report into a rule.
+      - q: Your tests need an API key in CI. Where does it go?
+        answers: [A committed .env file, Written in the workflow YAML, GitHub Actions secrets]
+        correct: 2
+        why: Secrets are encrypted and masked in logs. Anything committed stays in history forever.
